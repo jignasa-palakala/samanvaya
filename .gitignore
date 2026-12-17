@@ -7,7 +7,7 @@ frontend/dist/
 # Python virtual environment
 backend/venv/
 venv/
-
+.venv
 # Python cache
 __pycache__/
 *.py[cod]
