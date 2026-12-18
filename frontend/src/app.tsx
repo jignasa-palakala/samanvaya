@@ -8,6 +8,7 @@ import { LoginPage } from './pages/auth/LoginPage'
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
 import { SignupPage } from './pages/auth/SignupPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { EventDetailPage } from './pages/EventDetailPage'
 
 function ProtectedDashboard() {
   const { user, isLoading } = useAuth()
@@ -15,6 +16,14 @@ function ProtectedDashboard() {
   if (isLoading) return <div className="route-loading" role="status">Preparing your planning space…</div>
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />
   return <DashboardPage />
+}
+
+function ProtectedEventPage() {
+  const { user, isLoading } = useAuth()
+  const location = useLocation()
+  if (isLoading) return <div className="route-loading" role="status">Opening your celebration…</div>
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />
+  return <EventDetailPage />
 }
 
 function PublicAuthRoutes() {
@@ -46,6 +55,7 @@ export function App() {
     <Routes>
       <Route path="/" element={<ProtectedDashboard />} />
       <Route path="/dashboard" element={<ProtectedDashboard />} />
+      <Route path="/events/:eventId" element={<ProtectedEventPage />} />
       <Route path="/*" element={<PublicAuthRoutes />} />
     </Routes>
   )

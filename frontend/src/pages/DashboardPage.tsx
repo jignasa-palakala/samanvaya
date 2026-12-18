@@ -1,10 +1,9 @@
 import axios from 'axios'
 import { ArrowUpRight, CalendarDays, ChevronDown, LogOut, UsersRound } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Brand } from '../components/auth/Brand'
 import { WelcomeCollage } from '../components/dashboard/WelcomeCollage'
-import { EventDetailsDialog } from '../components/events/EventDetailsDialog'
 import { EventsSection } from '../components/events/EventsSection'
 import { EventWizard } from '../components/events/EventWizard'
 import { useAuth } from '../contexts/AuthContext'
@@ -15,6 +14,7 @@ import type { WeddingEvent } from '../types/events'
 export function DashboardPage() {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const pageRef = useRef<HTMLElement>(null)
   const profileMenuRef = useRef<HTMLDetailsElement>(null)
   const [error, setError] = useState('')
@@ -25,7 +25,6 @@ export function DashboardPage() {
   const [eventsScene, setEventsScene] = useState(false)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [editingEvent, setEditingEvent] = useState<WeddingEvent | null>(null)
-  const [selectedEvent, setSelectedEvent] = useState<WeddingEvent | null>(null)
 
   const refreshEvents = useCallback(async () => {
     setEventsLoading(true)
@@ -46,6 +45,18 @@ export function DashboardPage() {
   useEffect(() => {
     void refreshEvents()
   }, [refreshEvents])
+
+  useEffect(() => {
+    if (!location.hash) return
+    const targetId = location.hash.slice(1)
+    const timer = window.setTimeout(() => {
+      document.getElementById(targetId)?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        block: 'start',
+      })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [location.hash])
 
   useEffect(() => {
     const eventsSection = document.getElementById('events')
@@ -141,10 +152,8 @@ export function DashboardPage() {
     setWizardOpen(true)
   }
 
-  function openEditEvent(event: WeddingEvent) {
-    setSelectedEvent(null)
-    setEditingEvent(event)
-    setWizardOpen(true)
+  function handleOpenEventPage(event: WeddingEvent) {
+    navigate(`/events/${event.id}`, { state: { event } })
   }
 
   async function handleEventSaved() {
@@ -155,10 +164,6 @@ export function DashboardPage() {
         block: 'start',
       })
     })
-  }
-
-  async function handleEventDeleted() {
-    await refreshEvents()
   }
 
   function scrollTo(sectionId: string) {
@@ -249,7 +254,7 @@ export function DashboardPage() {
         loading={eventsLoading}
         error={eventsError}
         onAddEvent={openCreateEvent}
-        onSelectEvent={setSelectedEvent}
+        onSelectEvent={handleOpenEventPage}
       />
 
       <footer className="dashboard-footer">
@@ -271,14 +276,6 @@ export function DashboardPage() {
           event={editingEvent}
           onClose={() => setWizardOpen(false)}
           onSaved={handleEventSaved}
-        />
-      )}
-      {selectedEvent && (
-        <EventDetailsDialog
-          event={selectedEvent}
-          onClose={() => setSelectedEvent(null)}
-          onEdit={openEditEvent}
-          onDeleted={handleEventDeleted}
         />
       )}
     </main>

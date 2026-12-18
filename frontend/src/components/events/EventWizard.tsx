@@ -12,6 +12,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { getApiError } from '../../services/api'
 import { eventsService } from '../../services/events'
+import { InvitationCard } from './InvitationCard'
 import {
   createEventDraft,
   eventDraftToRequest,
@@ -32,16 +33,6 @@ function localDateString(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
-}
-
-function displayDate(value: string): string {
-  if (!value) return 'Your date, beautifully chosen'
-  return new Date(`${value}T12:00:00`).toLocaleDateString('en-IN', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  })
 }
 
 function Field({
@@ -379,19 +370,7 @@ export function EventWizard({ event = null, onClose, onSaved }: EventWizardProps
           {step === 5 && (
             <div className="wizard-step invitation-preview-step">
               <StepTitle kicker="A FIRST LOOK AT YOUR DAY" title="The invitation" description="Everything is just as you entered it. You can revisit any detail before saving." />
-              <article className="invitation-preview">
-                <div className="invitation-flourish" aria-hidden="true"><Flower2 /><span>WITH JOY IN OUR HEARTS</span><Flower2 /></div>
-                <p className="invitation-intro">{draft.event_type} celebration</p>
-                <h3 className="wizard-script">{draft.name || 'Your celebration'}</h3>
-                <p className="invitation-hosts">Together with {draft.host_names || 'our loved ones'}</p>
-                {draft.description && <p className="invitation-description">{draft.description}</p>}
-                <span className="invitation-rule" />
-                <p className="invitation-date">{displayDate(draft.event_date)}</p>
-                <p className="invitation-time">{draft.start_time} — {draft.end_time} · {draft.timezone}</p>
-                <p className="invitation-venue">{draft.venue_name || 'Your venue'}<br /><span>{draft.venue_address || 'Your location'}</span></p>
-                <p className="invitation-guests">{draft.expected_guest_count} loved ones · {draft.venue_setting.toLowerCase()} celebration</p>
-                <div className="invitation-flourish invitation-footer-flourish" aria-hidden="true"><span>WE CAN’T WAIT TO CELEBRATE</span><Flower2 /></div>
-              </article>
+              <InvitationCard data={draft} />
               <div className="preview-edit-links">
                 {[0, 1, 2, 3, 4].map((previousStep) => (
                   <button type="button" key={previousStep} onClick={() => moveToStep(previousStep)}>Edit {steps[previousStep]}</button>

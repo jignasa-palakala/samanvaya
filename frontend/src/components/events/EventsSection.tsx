@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowRight, CalendarDays, MapPin, Plus, UsersRound } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { WeddingEvent } from '../../types/events'
 
 interface EventsSectionProps {
@@ -39,6 +39,16 @@ export function EventsSection({
   const galleryRef = useRef<HTMLElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const emptyRef = useRef<HTMLDivElement>(null)
+  const openTimerRef = useRef<number | null>(null)
+  const [openingEventId, setOpeningEventId] = useState<string | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current !== null) {
+        window.clearTimeout(openTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const area = areaRef.current
@@ -155,6 +165,18 @@ export function EventsSection({
     })
   }
 
+  function handleEnvelopeClick(event: WeddingEvent) {
+    if (openingEventId) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onSelectEvent(event)
+      return
+    }
+    setOpeningEventId(event.id)
+    openTimerRef.current = window.setTimeout(() => {
+      onSelectEvent(event)
+    }, 640)
+  }
+
   return (
     <section className="events-area" id="events" ref={areaRef} aria-labelledby="events-title">
       <div className="events-fixed-backdrop" aria-hidden="true">
@@ -189,7 +211,7 @@ export function EventsSection({
             <div className="events-gallery-heading-group">
               <span className="events-gallery-kicker">THE DAYS YOU’LL TREASURE</span>
               <h2>Your celebrations</h2>
-              <p>Each gathering, thoughtfully brought together.</p>
+              <p>Each gathering, thoughtfully sealed and ready to open.</p>
             </div>
             <button className="new-event-button" type="button" onClick={onAddEvent}>
               <Plus size={17} /> Add New Event
@@ -202,22 +224,48 @@ export function EventsSection({
             <div className="events-loading" role="status">Gathering your celebrations…</div>
           ) : events.length ? (
             <div className="event-cards-grid" ref={gridRef}>
-              {events.map((event) => (
-                <article className="event-card" key={event.id}>
-                  <button className="event-card-open" type="button" onClick={() => onSelectEvent(event)} aria-label={`View ${event.name}`}>
-                    <span className="event-card-crest" aria-hidden="true">✿</span>
-                    <span className="event-type-badge">{event.event_type}</span>
-                    <span className="event-card-rule" aria-hidden="true" />
-                    <span className="event-card-content">
-                      <span className="event-card-date"><CalendarDays size={14} /> {formatEventDate(event.event_date)}</span>
-                      <span className="event-card-title">{event.name}</span>
-                      <span className="event-card-venue"><MapPin size={14} /> {event.venue_name} · {cityFromAddress(event.venue_address)}</span>
-                      <span className="event-card-guests"><UsersRound size={14} /> {event.expected_guest_count} guests expected</span>
-                      <span className="event-card-view">View event <ArrowRight size={15} /></span>
-                    </span>
-                  </button>
-                </article>
-              ))}
+              {events.map((event) => {
+                const isOpening = openingEventId === event.id
+                return (
+                  <article
+                    className={`event-card event-envelope${isOpening ? ' is-opening' : ''}`}
+                    key={event.id}
+                  >
+                    <button
+                      className="event-card-open"
+                      type="button"
+                      onClick={() => handleEnvelopeClick(event)}
+                      aria-label={`Open invitation for ${event.name}`}
+                      disabled={Boolean(openingEventId)}
+                    >
+                      <span className="envelope-back" aria-hidden="true" />
+                      <span className="envelope-letter" aria-hidden="true">
+                        <span className="envelope-letter-kicker">{event.event_type}</span>
+                        <span className="envelope-letter-title">{event.name}</span>
+                        <span className="envelope-letter-line" />
+                      </span>
+                      <span className="envelope-flap" aria-hidden="true">
+                        <span className="envelope-flap-seal">✿</span>
+                      </span>
+                      <span className="envelope-pocket">
+                        <span className="envelope-meta-top">
+                          <span className="event-type-badge">{event.event_type}</span>
+                          <span className="envelope-postmark">{event.venue_setting}</span>
+                        </span>
+                        <span className="event-card-title">{event.name}</span>
+                        <span className="envelope-details">
+                          <span className="event-card-date"><CalendarDays size={13} /> {formatEventDate(event.event_date)}</span>
+                          <span className="event-card-venue"><MapPin size={13} /> {event.venue_name} · {cityFromAddress(event.venue_address)}</span>
+                          <span className="event-card-guests"><UsersRound size={13} /> {event.expected_guest_count} guests</span>
+                        </span>
+                        <span className="event-card-view">
+                          {isOpening ? 'Opening invitation…' : 'Open invitation'} <ArrowRight size={14} />
+                        </span>
+                      </span>
+                    </button>
+                  </article>
+                )
+              })}
             </div>
           ) : (
             <div className="events-empty-state" ref={emptyRef}>
