@@ -2,10 +2,18 @@
 import csv
 import threading
 
-from app.services.seating_optimizer import create_plan, read_csv, write_plan
+from app.services.seating_optimizer import (attending, create_plan, read_csv,
+                                            verify_plan, write_plan)
 from app.services.validator import DATA_DIR, check_files, VALID_RSVP
 
 _lock = threading.Lock()  # one RSVP update at a time, so files can't clash
+
+
+def _save_guests(path, guests):
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(guests[0]))
+        writer.writeheader()
+        writer.writerows(guests)
 
 
 class GuestNotFound(ValueError):
@@ -37,15 +45,23 @@ def update_and_reseat(guest_file, venue_file, guest_id, status,
             previous = {r["guest_id"]: r["table_id"] for r in read_csv(plan_path)}
 
         update_rsvp(guests, guest_id, status)
+
+        seated, pairs = attending(guests, separate)
+        if previous and {g["guest_id"] for g in seated} == set(previous):
+            # Same people attending (e.g. pending -> confirmed): nobody moves.
+            flags, problems = verify_plan(previous, seated, tables, pairs)
+            if not problems:
+                plan = previous
+                summary = {"status": "UNCHANGED", "moved_guests": 0}
+                _save_guests(guest_path, guests)
+                return plan, flags, summary, []
+
         # Solve before saving, so a failure leaves both files untouched.
         plan, seated, flags, summary = create_plan(
             guests, tables, previous, separate, time_limit)
 
         write_plan(plan_path, plan, seated)
-        with open(guest_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(guests[0]))
-            writer.writeheader()
-            writer.writerows(guests)
+        _save_guests(guest_path, guests)
 
     moved = [{"guest_id": g, "from_table": previous[g], "to_table": t}
              for g, t in sorted(plan.items())

@@ -1,20 +1,24 @@
 """Request and response models for the API."""
+import os
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+# Lambda can set SEATING_TIME_LIMIT lower than the gateway timeout.
+DEFAULT_TIME_LIMIT = float(os.environ.get("SEATING_TIME_LIMIT", "60"))
 
 RsvpStatus = Literal["confirmed", "pending", "declined"]
 
 
 class FilesRequest(BaseModel):
-    guest_file: str = "guest.csv"
+    guest_file: str = "guests.csv"
     venue_file: str = "venue_tables.csv"
 
 
 class SeatingRequest(FilesRequest):
     # Extra pairs that must not share a table, e.g. [["G001", "G025"]].
     separate: list[list[str]] = []
-    time_limit_seconds: float = Field(60, gt=0, le=300)
+    time_limit_seconds: float = Field(DEFAULT_TIME_LIMIT, gt=0, le=300)
 
     @field_validator("separate")
     @classmethod

@@ -1,9 +1,12 @@
 """Check guest and venue CSV files, and find them safely inside backend/data."""
 import csv
+import os
 import re
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+# On AWS Lambda this is set to /tmp/data, the only writable folder.
+DATA_DIR = Path(os.environ.get("SEATING_DATA_DIR")
+                or Path(__file__).resolve().parents[2] / "data")
 
 
 class DataError(ValueError):
