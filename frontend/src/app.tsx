@@ -1,11 +1,53 @@
 
+import { useEffect } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useAuth } from './contexts/AuthContext'
+import { AuthCallbackPage } from './pages/auth/AuthCallbackPage'
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
+import { LoginPage } from './pages/auth/LoginPage'
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
+import { SignupPage } from './pages/auth/SignupPage'
+import { DashboardPage } from './pages/DashboardPage'
+
+function ProtectedDashboard() {
+  const { user, isLoading } = useAuth()
+  const location = useLocation()
+  if (isLoading) return <div className="route-loading" role="status">Preparing your planning space…</div>
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />
+  return <DashboardPage />
+}
+
+function PublicAuthRoutes() {
+  const { user, isLoading } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!isLoading && user && ['/login', '/signup'].includes(location.pathname)) {
+      navigate('/dashboard', { replace: true })
+    }
+  }, [isLoading, user, location.pathname, navigate])
+
+  if (!isLoading && user && ['/login', '/signup'].includes(location.pathname)) return null
+  return (
+    <Routes>
+      <Route path="/signup" element={<SignupPage />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+  )
+}
+
 export function App() {
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center">
-      <h1 className="text-5xl font-bold text-white">
-        Samanvaya
-      </h1>
-    </div>
+    <Routes>
+      <Route path="/" element={<ProtectedDashboard />} />
+      <Route path="/dashboard" element={<ProtectedDashboard />} />
+      <Route path="/*" element={<PublicAuthRoutes />} />
+    </Routes>
   )
 }
 

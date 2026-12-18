@@ -8,6 +8,8 @@ frontend/dist/
 backend/venv/
 venv/
 .venv
+backend/data/*.sqlite3
+backend/data/*.db
 # Python cache
 __pycache__/
 *.py[cod]
