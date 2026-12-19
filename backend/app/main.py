@@ -10,6 +10,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from app.routes.auth import router as auth_router
 from app.routes.events import router as events_router
+from app.routes.layouts import router as layouts_router
 
 from app.routes import guests, rsvp, seating
 
@@ -34,6 +35,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(events_router)
+app.include_router(layouts_router)
 
 @app.get("/")
 def home():

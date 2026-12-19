@@ -130,3 +130,161 @@ def test_event_update_delete_and_validation(client):
     ).status_code == 422
     assert client.delete(f"/api/events/{event_id}").status_code == 204
     assert client.get(f"/api/events/{event_id}").status_code == 404
+
+
+def test_layout_save_load_is_event_scoped(client):
+    create_organiser(client, "layout@example.com")
+    created = client.post("/api/events", json=event_payload(future_date(50)))
+    event_id = created.json()["id"]
+
+    layout_payload = {
+        "venue": {"name": "Rosewood Estate", "length": 120, "width": 90, "unit": "feet"},
+        "objects": [{
+            "id": "round-table-1",
+            "type": "round_table",
+            "name": "Round dining table",
+            "category": "Dining",
+            "x": 300,
+            "y": 240,
+            "width": 100,
+            "height": 100,
+            "rotation": 0,
+            "fill": "#F8F5EF",
+            "accent": "#C6A46A",
+            "capacity": 10,
+        }],
+        "metadata": {"snapToGrid": True, "zoom": 0.9},
+    }
+
+    saved = client.put(f"/api/events/{event_id}/layout", json=layout_payload)
+    assert saved.status_code == 200
+    assert saved.json()["event_id"] == event_id
+    assert saved.json()["objects"][0]["capacity"] == 10
+
+    loaded = client.get(f"/api/events/{event_id}/layout")
+    assert loaded.status_code == 200
+    assert loaded.json()["objects"] == layout_payload["objects"]
+
+    client.post("/api/auth/logout")
+    create_organiser(client, "other-layout@example.com")
+    assert client.get(f"/api/events/{event_id}/layout").status_code == 404
+
+
+def test_layout_generation_validation_and_venue_alias(client):
+    create_organiser(client, "generated-layout@example.com")
+    created = client.post("/api/events", json=event_payload(future_date(55)))
+    event_id = created.json()["id"]
+
+    generated = client.post(
+        f"/api/events/{event_id}/venue/generate-layout",
+        json={
+            "venue_name": "Rosewood Estate",
+            "length": 120,
+            "width": 90,
+            "unit": "feet",
+            "venue_type": "Outdoor",
+            "guest_count": 250,
+            "seating_style": "Round",
+            "table_capacity": 10,
+            "stage_position": "North",
+            "dance_floor": True,
+            "buffet": True,
+            "entrance_location": "South",
+            "exit_location": "North",
+            "accessibility_requirements": "Wide accessible aisle",
+            "instructions": "Luxury Indian wedding reception",
+        },
+    )
+    assert generated.status_code == 200
+    layout = generated.json()
+    assert layout["event_id"] == event_id
+    assert layout["metadata"]["generator"] == "deterministic-geometry"
+    assert any(item["type"] == "stage_platform" for item in layout["objects"])
+    assert any(item["type"] == "dance_floor" for item in layout["objects"])
+    assert any(item["type"] == "round_table" for item in layout["objects"])
+
+    validation = client.post(
+        f"/api/events/{event_id}/venue/validate",
+        json={"venue": layout["venue"], "objects": layout["objects"]},
+    )
+    assert validation.status_code == 200
+    assert "warnings" in validation.json()
+
+    venue = client.get(f"/api/events/{event_id}/venue")
+    assert venue.status_code == 200
+    assert venue.json()["name"] == "Rosewood Estate"
+
+
+def test_layout_generation_respects_seating_capacity_and_reserved_zones(client):
+    create_organiser(client, "arranged-layout@example.com")
+    created = client.post("/api/events", json=event_payload(future_date(55)))
+    event_id = created.json()["id"]
+
+    generated = client.post(
+        f"/api/events/{event_id}/venue/generate-layout",
+        json={
+            "venue_name": "Rosewood Estate",
+            "length": 120,
+            "width": 90,
+            "unit": "feet",
+            "venue_type": "Indoor",
+            "guest_count": 250,
+            "seating_style": "Round",
+            "table_capacity": 10,
+            "stage_position": "North",
+            "dance_floor": True,
+            "buffet": True,
+            "entrance_location": "South",
+            "exit_location": "North",
+            "accessibility_requirements": "Keep a 4 foot aisle",
+            "instructions": "Arrange round tables around the central dance floor",
+        },
+    )
+    assert generated.status_code == 200
+    layout = generated.json()
+    tables = [item for item in layout["objects"] if item["type"] in {"round_table", "rect_table"}]
+    assert sum(item["capacity"] for item in tables) >= 250
+
+    reserved_types = {"stage_platform", "dance_floor", "buffet", "entrance", "exit", "walkway"}
+    reserved = [item for item in layout["objects"] if item["type"] in reserved_types]
+    for table in tables:
+        for zone in reserved:
+            overlap = (
+                table["x"] < zone["x"] + zone["width"]
+                and table["x"] + table["width"] > zone["x"]
+                and table["y"] < zone["y"] + zone["height"]
+                and table["y"] + table["height"] > zone["y"]
+            )
+            assert overlap is False
+
+
+def test_layout_generation_reports_infeasible_capacity(client):
+    create_organiser(client, "infeasible-layout@example.com")
+    created = client.post("/api/events", json=event_payload(future_date(60)))
+    event_id = created.json()["id"]
+
+    generated = client.post(
+        f"/api/events/{event_id}/venue/generate-layout",
+        json={
+            "venue_name": "Small Hall",
+            "length": 20,
+            "width": 10,
+            "unit": "metres",
+            "venue_type": "Indoor",
+            "guest_count": 500,
+            "seating_style": "Round",
+            "table_capacity": 10,
+            "stage_position": "North",
+            "dance_floor": True,
+            "buffet": True,
+            "entrance_location": "South",
+            "exit_location": "North",
+            "accessibility_requirements": "Wide aisle",
+            "instructions": "Keep the layout spacious",
+        },
+    )
+    assert generated.status_code == 200
+    layout = generated.json()
+    assert layout["generation"]["feasible"] is False
+    assert layout["generation"]["estimated_capacity"] < 500
+    assert layout["generation"]["warnings"]

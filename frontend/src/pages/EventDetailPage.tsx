@@ -419,8 +419,8 @@ export function EventDetailPage() {
           subtitle: '2D space planning scaled to your venue',
           meta: `${event.venue_length} × ${event.venue_width} ${event.venue_unit} · ${event.venue_setting}`,
           icon: <LayoutGrid size={20} />,
-          actionLabel: 'Inspect space',
-          onAction: () => setActiveToolModal('venue'),
+          actionLabel: 'Open designer',
+          onAction: () => navigate(`/events/${eventId}/venue-designer`),
         },
         {
           priority: '04',
