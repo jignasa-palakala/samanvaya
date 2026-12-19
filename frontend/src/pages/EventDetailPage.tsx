@@ -18,7 +18,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Brand } from '../components/auth/Brand'
 import { eventCover } from '../components/events/EventDetailsDialog'
@@ -27,9 +27,44 @@ import { InvitationCard } from '../components/events/InvitationCard'
 import { useAuth } from '../contexts/AuthContext'
 import { getApiError } from '../services/api'
 import { eventsService } from '../services/events'
+import {
+  guestsToCsv,
+  invokeSeatingLambda,
+  parseCsvIds,
+  tablesToCsv,
+} from '../services/seatingLambda'
 import type { WeddingEvent } from '../types/events'
+import type { GuestRecord, LambdaResponse, VenueTableRecord } from '../types/seating'
 
 const weekdaysShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+
+const EMPTY_GUEST_FORM = {
+  guest_id: '',
+  name: '',
+  family_id: '',
+  age_group: 'adult' as GuestRecord['age_group'],
+  wheelchair: false,
+  rsvp_status: 'confirmed' as GuestRecord['rsvp_status'],
+  preferred_group: '',
+  special_requirements: '',
+  avoid_guest_ids_raw: '',
+  table_preference: 'near_stage',
+  priority: 'medium' as GuestRecord['priority'],
+  existing_table_id: '',
+}
+
+const EMPTY_TABLE_FORM = {
+  table_id: '',
+  table_name: '',
+  capacity: 8,
+  zone: 'north',
+  x_coordinate: 100,
+  y_coordinate: 150,
+  wheelchair_accessible: false,
+  draught_zone: false,
+  near_stage: false,
+  table_status: 'available' as VenueTableRecord['table_status'],
+}
 
 function clamp(value: number, min = 0, max = 1): number {
   return Math.min(max, Math.max(min, value))
@@ -57,6 +92,18 @@ function getDaysCountdown(value: string): string {
   if (diffDays === 1) return 'Tomorrow'
   if (diffDays > 1) return `${diffDays} days away`
   return `${Math.abs(diffDays)} days ago`
+}
+
+function triggerCsvDownload(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
 }
 
 function downloadEventBrief(event: WeddingEvent) {
@@ -209,6 +256,14 @@ export function EventDetailPage() {
   const [signingOut, setSigningOut] = useState(false)
   const [checkedTasks, setCheckedTasks] = useState<Record<number, boolean>>({})
 
+  const [guests, setGuests] = useState<GuestRecord[]>([])
+  const [tables, setTables] = useState<VenueTableRecord[]>([])
+  const [guestForm, setGuestForm] = useState(EMPTY_GUEST_FORM)
+  const [tableForm, setTableForm] = useState(EMPTY_TABLE_FORM)
+  const [lambdaBusy, setLambdaBusy] = useState<null | string>(null)
+  const [lambdaResult, setLambdaResult] = useState<LambdaResponse | null>(null)
+  const [assignments, setAssignments] = useState<LambdaResponse['assignments']>([])
+
   const pageRef = useRef<HTMLElement>(null)
   const heroStageRef = useRef<HTMLElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
@@ -246,12 +301,46 @@ export function EventDetailPage() {
   useEffect(() => {
     if (!eventId) return
     try {
-      const stored = window.localStorage.getItem(`samanvaya:tasks:${eventId}`)
-      if (stored) setCheckedTasks(JSON.parse(stored) as Record<number, boolean>)
+      const storedTasks = window.localStorage.getItem(`samanvaya:tasks:${eventId}`)
+      if (storedTasks) setCheckedTasks(JSON.parse(storedTasks) as Record<number, boolean>)
+      const storedGuests = window.localStorage.getItem(`samanvaya:guests:${eventId}`)
+      const parsedGuests = storedGuests ? (JSON.parse(storedGuests) as GuestRecord[]) : []
+      setGuests(parsedGuests)
+      setGuestForm({ ...EMPTY_GUEST_FORM, guest_id: `G${String(parsedGuests.length + 1).padStart(3, '0')}` })
+      const storedTables = window.localStorage.getItem(`samanvaya:tables:${eventId}`)
+      const parsedTables = storedTables ? (JSON.parse(storedTables) as VenueTableRecord[]) : []
+      setTables(parsedTables)
+      setTableForm({
+        ...EMPTY_TABLE_FORM,
+        table_id: `T${String(parsedTables.length + 1).padStart(2, '0')}`,
+        table_name: `Table ${parsedTables.length + 1}`,
+      })
     } catch {
       // Ignore storage errors
     }
   }, [eventId])
+
+  function persistGuests(next: GuestRecord[]) {
+    setGuests(next)
+    if (eventId) {
+      try {
+        window.localStorage.setItem(`samanvaya:guests:${eventId}`, JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  function persistTables(next: VenueTableRecord[]) {
+    setTables(next)
+    if (eventId) {
+      try {
+        window.localStorage.setItem(`samanvaya:tables:${eventId}`, JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
 
   function toggleTask(index: number) {
     setCheckedTasks((prev) => {
@@ -265,6 +354,131 @@ export function EventDetailPage() {
       }
       return next
     })
+  }
+
+  function handleSaveGuest(e: FormEvent) {
+    e.preventDefault()
+    if (!guestForm.name.trim()) return
+    const nextId = guestForm.guest_id.trim() || `G${String(guests.length + 1).padStart(3, '0')}`
+    const record: GuestRecord = {
+      guest_id: nextId,
+      name: guestForm.name.trim(),
+      family_id: guestForm.family_id.trim(),
+      age_group: guestForm.age_group,
+      wheelchair: guestForm.wheelchair,
+      rsvp_status: guestForm.rsvp_status,
+      preferred_group: guestForm.preferred_group.trim() || guestForm.family_id.trim(),
+      special_requirements: guestForm.special_requirements.trim(),
+      avoid_guest_ids: parseCsvIds(guestForm.avoid_guest_ids_raw),
+      table_preference: guestForm.table_preference.trim(),
+      priority: guestForm.priority,
+      existing_table_id: guestForm.existing_table_id.trim(),
+    }
+    const idx = guests.findIndex((g) => g.guest_id === nextId)
+    const updated = idx >= 0 ? guests.map((g, i) => (i === idx ? record : g)) : [...guests, record]
+    persistGuests(updated)
+    setGuestForm({ ...EMPTY_GUEST_FORM, guest_id: `G${String(updated.length + 1).padStart(3, '0')}` })
+  }
+
+  function handleEditGuest(g: GuestRecord) {
+    setGuestForm({
+      guest_id: g.guest_id,
+      name: g.name,
+      family_id: g.family_id,
+      age_group: g.age_group,
+      wheelchair: g.wheelchair,
+      rsvp_status: g.rsvp_status,
+      preferred_group: g.preferred_group,
+      special_requirements: g.special_requirements,
+      avoid_guest_ids_raw: g.avoid_guest_ids.join(', '),
+      table_preference: g.table_preference,
+      priority: g.priority,
+      existing_table_id: g.existing_table_id,
+    })
+  }
+
+  function handleDeleteGuest(guestId: string) {
+    persistGuests(guests.filter((g) => g.guest_id !== guestId))
+  }
+
+  function handleSaveTable(e: FormEvent) {
+    e.preventDefault()
+    const nextId = tableForm.table_id.trim() || `T${String(tables.length + 1).padStart(2, '0')}`
+    const record: VenueTableRecord = {
+      table_id: nextId,
+      table_name: tableForm.table_name.trim() || `Table ${tables.length + 1}`,
+      capacity: Math.max(1, Number(tableForm.capacity) || 8),
+      zone: tableForm.zone.trim() || 'north',
+      x_coordinate: Number(tableForm.x_coordinate) || 0,
+      y_coordinate: Number(tableForm.y_coordinate) || 0,
+      wheelchair_accessible: tableForm.wheelchair_accessible,
+      draught_zone: tableForm.draught_zone,
+      near_stage: tableForm.near_stage,
+      table_status: tableForm.table_status,
+    }
+    const idx = tables.findIndex((t) => t.table_id === nextId)
+    const updated = idx >= 0 ? tables.map((t, i) => (i === idx ? record : t)) : [...tables, record]
+    persistTables(updated)
+    setTableForm({
+      ...EMPTY_TABLE_FORM,
+      table_id: `T${String(updated.length + 1).padStart(2, '0')}`,
+      table_name: `Table ${updated.length + 1}`,
+    })
+  }
+
+  function handleDeleteTable(tableId: string) {
+    persistTables(tables.filter((t) => t.table_id !== tableId))
+  }
+
+  async function handleRsvpChange(guestId: string, rsvp_status: GuestRecord['rsvp_status']) {
+    if (!event) return
+    const updated = guests.map((g) => (g.guest_id === guestId ? { ...g, rsvp_status } : g))
+    persistGuests(updated)
+    setLambdaBusy(`rsvp-${guestId}`)
+    try {
+      const res = await invokeSeatingLambda({
+        action: 'update_rsvp',
+        event_id: event.id,
+        guests: updated,
+        rsvp_update: { guest_id: guestId, rsvp_status },
+      })
+      setLambdaResult(res)
+      if (res.guests) persistGuests(res.guests)
+    } catch (err) {
+      setLambdaResult({
+        ok: false,
+        action: 'update_rsvp',
+        errors: [getApiError(err, 'Failed to sync RSVP with Lambda.')],
+      })
+    } finally {
+      setLambdaBusy(null)
+    }
+  }
+
+  async function runLambdaAction(action: 'validate_guests' | 'validate_seating' | 'generate_seating') {
+    if (!event) return
+    setLambdaBusy(action)
+    try {
+      const res = await invokeSeatingLambda({
+        action,
+        event_id: event.id,
+        guests,
+        tables,
+        assignments,
+      })
+      setLambdaResult(res)
+      if (res.assignments) setAssignments(res.assignments)
+      if (res.guests) persistGuests(res.guests)
+      if (res.tables) persistTables(res.tables)
+    } catch (err) {
+      setLambdaResult({
+        ok: false,
+        action,
+        errors: [getApiError(err, 'Lambda request failed.')],
+      })
+    } finally {
+      setLambdaBusy(null)
+    }
   }
 
   useEffect(() => {
@@ -312,15 +526,12 @@ export function EventDetailPage() {
       const vh = window.innerHeight || 800
       const wsRect = workspace.getBoundingClientRect()
 
-      // Switch sticky navbar contrast when cream workspace reaches the header band
       setHeaderOverHero(wsRect.top > 92)
 
-      // Hero scroll progress (0 at top, 1 as workspace rises over the fixed hero)
       const heroTravel = Math.max(vh * 0.78, 420)
       const heroP = clamp(window.scrollY / heroTravel)
       heroStage.style.setProperty('--hero-p', easeOutCubic(heroP).toFixed(4))
 
-      // Bidirectional scroll reveals for workspace option cards & themed detail chapters
       const revealEls = document.querySelectorAll<HTMLElement>('.event-detail-page [data-reveal]')
       revealEls.forEach((el) => {
         const rect = el.getBoundingClientRect()
@@ -408,28 +619,28 @@ export function EventDetailPage() {
           priority: '02',
           title: 'Guest management',
           subtitle: 'Guest list, households & dietary tracking',
-          meta: `${event.expected_guest_count} guests expected`,
+          meta: guests.length > 0 ? `${guests.length} records · ${event.expected_guest_count} expected` : `${event.expected_guest_count} guests expected`,
           icon: <UsersRound size={20} />,
           actionLabel: 'Open preview',
-          onAction: () => setActiveToolModal('guests'),
+          onAction: () => navigate(`/events/${event.id}/guests`, { state: { event } }),
         },
         {
           priority: '03',
           title: 'Venue designer',
           subtitle: '2D space planning scaled to your venue',
-          meta: `${event.venue_length} × ${event.venue_width} ${event.venue_unit} · ${event.venue_setting}`,
+          meta: tables.length > 0 ? `${tables.length} tables · ${event.venue_setting}` : `${event.venue_length} × ${event.venue_width} ${event.venue_unit} · ${event.venue_setting}`,
           icon: <LayoutGrid size={20} />,
           actionLabel: 'Inspect space',
-          onAction: () => setActiveToolModal('venue'),
+          onAction: () => { setLambdaResult(null); setActiveToolModal('venue') },
         },
         {
           priority: '04',
           title: 'Seating optimisation',
           subtitle: 'Intelligent table layouts & preferences',
-          meta: `${event.seating_preference} tables · ~${estimatedTables} tables`,
+          meta: assignments?.length ? `${assignments.length} assigned · ~${estimatedTables} tables` : `${event.seating_preference} tables · ~${estimatedTables} tables`,
           icon: <Sparkles size={20} />,
           actionLabel: 'View seating plan',
-          onAction: () => setActiveToolModal('seating'),
+          onAction: () => { setLambdaResult(null); setActiveToolModal('seating') },
         },
         {
           priority: '05',
@@ -841,60 +1052,188 @@ export function EventDetailPage() {
             >
               <X size={18} />
             </button>
+
             {activeToolModal === 'guests' && (
               <>
-                <span className="form-kicker">02 · GUEST MANAGEMENT</span>
-                <h2 id="tool-modal-title">Guest list & dining readiness</h2>
-                <p className="workspace-modal-copy">
-                  Prepared for <strong>{event.expected_guest_count} guests</strong> within your {event.venue_capacity}-guest venue capacity.
-                </p>
-                <div className="workspace-modal-box">
-                  <strong>Dietary & dining wishes</strong>
-                  <p>{event.dining_requirements || 'No dietary preferences added yet. Edit this celebration to record them.'}</p>
-                </div>
-                <div className="workspace-modal-actions">
-                  <button type="button" className="event-edit-button" onClick={() => { setActiveToolModal(null); setWizardOpen(true) }}>
-                    <Pencil size={14} /> Update guest count & dining
-                  </button>
-                </div>
+                <span className="form-kicker">02 · GUEST MANAGEMENT (guests.csv)</span>
+                <h2 id="tool-modal-title">Guest records & RSVP sync</h2>
+                <form className="workspace-modal-box" onSubmit={handleSaveGuest}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    <input placeholder="guest_id (G001)" value={guestForm.guest_id} onChange={(e) => setGuestForm({ ...guestForm, guest_id: e.target.value })} />
+                    <input placeholder="name *" required value={guestForm.name} onChange={(e) => setGuestForm({ ...guestForm, name: e.target.value })} />
+                    <input placeholder="family_id (F01)" value={guestForm.family_id} onChange={(e) => setGuestForm({ ...guestForm, family_id: e.target.value })} />
+                    <select value={guestForm.age_group} onChange={(e) => setGuestForm({ ...guestForm, age_group: e.target.value as GuestRecord['age_group'] })}>
+                      <option value="adult">adult</option>
+                      <option value="senior">senior</option>
+                      <option value="child">child</option>
+                      <option value="infant">infant</option>
+                    </select>
+                    <select value={guestForm.rsvp_status} onChange={(e) => setGuestForm({ ...guestForm, rsvp_status: e.target.value as GuestRecord['rsvp_status'] })}>
+                      <option value="confirmed">confirmed</option>
+                      <option value="pending">pending</option>
+                      <option value="tentative">tentative</option>
+                      <option value="declined">declined</option>
+                    </select>
+                    <select value={guestForm.priority} onChange={(e) => setGuestForm({ ...guestForm, priority: e.target.value as GuestRecord['priority'] })}>
+                      <option value="high">high</option>
+                      <option value="medium">medium</option>
+                      <option value="low">low</option>
+                    </select>
+                    <input placeholder="preferred_group (F01)" value={guestForm.preferred_group} onChange={(e) => setGuestForm({ ...guestForm, preferred_group: e.target.value })} />
+                    <input placeholder="special_requirements" value={guestForm.special_requirements} onChange={(e) => setGuestForm({ ...guestForm, special_requirements: e.target.value })} />
+                    <input placeholder="avoid_guest_ids (G025, G026)" value={guestForm.avoid_guest_ids_raw} onChange={(e) => setGuestForm({ ...guestForm, avoid_guest_ids_raw: e.target.value })} />
+                    <input placeholder="table_preference (near_stage)" value={guestForm.table_preference} onChange={(e) => setGuestForm({ ...guestForm, table_preference: e.target.value })} />
+                    <input placeholder="existing_table_id (T01)" value={guestForm.existing_table_id} onChange={(e) => setGuestForm({ ...guestForm, existing_table_id: e.target.value })} />
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={guestForm.wheelchair} onChange={(e) => setGuestForm({ ...guestForm, wheelchair: e.target.checked })} />
+                      wheelchair
+                    </label>
+                  </div>
+                  <div className="workspace-modal-actions" style={{ marginTop: 10 }}>
+                    <button type="submit" className="event-edit-button">Save guest</button>
+                    <button type="button" className="event-bottom-back" disabled={lambdaBusy === 'validate_guests'} onClick={() => void runLambdaAction('validate_guests')}>
+                      {lambdaBusy === 'validate_guests' ? 'Validating…' : 'Validate guests'}
+                    </button>
+                    <button type="button" className="event-bottom-back" onClick={() => triggerCsvDownload('guests.csv', guestsToCsv(guests))}>
+                      <Download size={14} /> Export guests.csv
+                    </button>
+                  </div>
+                </form>
+
+                {guests.length > 0 && (
+                  <div className="workspace-modal-box" style={{ maxHeight: 200, overflowY: 'auto' }}>
+                    {guests.map((g) => (
+                      <div key={g.guest_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '4px 0' }}>
+                        <span><strong>{g.guest_id}</strong> · {g.name} ({g.family_id || 'no-fam'})</span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <select
+                            disabled={lambdaBusy === `rsvp-${g.guest_id}`}
+                            value={g.rsvp_status}
+                            onChange={(e) => void handleRsvpChange(g.guest_id, e.target.value as GuestRecord['rsvp_status'])}
+                          >
+                            <option value="confirmed">confirmed</option>
+                            <option value="pending">pending</option>
+                            <option value="tentative">tentative</option>
+                            <option value="declined">declined</option>
+                          </select>
+                          <button type="button" onClick={() => handleEditGuest(g)}>Edit</button>
+                          <button type="button" onClick={() => handleDeleteGuest(g.guest_id)}>Remove</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {lambdaResult && (
+                  <div className="workspace-modal-box">
+                    <strong>{lambdaResult.action}: {lambdaResult.ok ? 'OK' : 'Issues found'}</strong>
+                    {lambdaResult.message && <p>{lambdaResult.message}</p>}
+                    {lambdaResult.errors?.map((err, i) => <p key={i} className="form-error">{err}</p>)}
+                    {lambdaResult.warnings?.map((w, i) => <p key={i}>{w}</p>)}
+                  </div>
+                )}
               </>
             )}
+
             {activeToolModal === 'venue' && (
               <>
-                <span className="form-kicker">03 · VENUE DESIGNER</span>
+                <span className="form-kicker">03 · VENUE DESIGNER (venue.csv)</span>
                 <h2 id="tool-modal-title">{event.venue_name}</h2>
-                <p className="workspace-modal-copy">
-                  {event.venue_setting} space measuring <strong>{event.venue_length} × {event.venue_width} {event.venue_unit}</strong> ({event.venue_address}).
-                </p>
-                <div className="workspace-modal-box">
-                  <strong>Floor capacity overview</strong>
-                  <p>{event.expected_guest_count} of {event.venue_capacity} seats planned ({capacityPct}% venue utilisation).</p>
-                </div>
-                <div className="workspace-modal-actions">
-                  <button type="button" className="event-edit-button" onClick={() => { setActiveToolModal(null); setWizardOpen(true) }}>
-                    <Pencil size={14} /> Adjust venue dimensions
-                  </button>
-                </div>
+                <form className="workspace-modal-box" onSubmit={handleSaveTable}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    <input placeholder="table_id (T01)" value={tableForm.table_id} onChange={(e) => setTableForm({ ...tableForm, table_id: e.target.value })} />
+                    <input placeholder="table_name (Table 1)" value={tableForm.table_name} onChange={(e) => setTableForm({ ...tableForm, table_name: e.target.value })} />
+                    <input type="number" min={1} placeholder="capacity" value={tableForm.capacity} onChange={(e) => setTableForm({ ...tableForm, capacity: Number(e.target.value) })} />
+                    <input placeholder="zone (north)" value={tableForm.zone} onChange={(e) => setTableForm({ ...tableForm, zone: e.target.value })} />
+                    <input type="number" placeholder="x_coordinate" value={tableForm.x_coordinate} onChange={(e) => setTableForm({ ...tableForm, x_coordinate: Number(e.target.value) })} />
+                    <input type="number" placeholder="y_coordinate" value={tableForm.y_coordinate} onChange={(e) => setTableForm({ ...tableForm, y_coordinate: Number(e.target.value) })} />
+                    <select value={tableForm.table_status} onChange={(e) => setTableForm({ ...tableForm, table_status: e.target.value as VenueTableRecord['table_status'] })}>
+                      <option value="available">available</option>
+                      <option value="reserved">reserved</option>
+                      <option value="locked">locked</option>
+                      <option value="full">full</option>
+                    </select>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={tableForm.wheelchair_accessible} onChange={(e) => setTableForm({ ...tableForm, wheelchair_accessible: e.target.checked })} />
+                      wheelchair_accessible
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={tableForm.draught_zone} onChange={(e) => setTableForm({ ...tableForm, draught_zone: e.target.checked })} />
+                      draught_zone
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={tableForm.near_stage} onChange={(e) => setTableForm({ ...tableForm, near_stage: e.target.checked })} />
+                      near_stage
+                    </label>
+                  </div>
+                  <div className="workspace-modal-actions" style={{ marginTop: 10 }}>
+                    <button type="submit" className="event-edit-button">Save table</button>
+                    <button type="button" className="event-bottom-back" onClick={() => triggerCsvDownload('venue.csv', tablesToCsv(tables))}>
+                      <Download size={14} /> Export venue.csv
+                    </button>
+                  </div>
+                </form>
+
+                {tables.length > 0 && (
+                  <div className="workspace-modal-box" style={{ maxHeight: 180, overflowY: 'auto' }}>
+                    {tables.map((t) => (
+                      <div key={t.table_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
+                        <span><strong>{t.table_id}</strong> · {t.table_name} ({t.zone}, cap {t.capacity}, {t.table_status})</span>
+                        <button type="button" onClick={() => handleDeleteTable(t.table_id)}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             )}
+
             {activeToolModal === 'seating' && (
               <>
                 <span className="form-kicker">04 · SEATING OPTIMISATION</span>
-                <h2 id="tool-modal-title">Seating configuration</h2>
+                <h2 id="tool-modal-title">Seating configuration & Lambda runs</h2>
                 <p className="workspace-modal-copy">
-                  Configured for <strong>{event.seating_preference}</strong> tables with <strong>{event.preferred_table_capacity}</strong> seats per table (~{estimatedTables} tables for {event.expected_guest_count} guests).
+                  {guests.length} guests · {tables.length} tables · ~{estimatedTables} estimated tables for {event.expected_guest_count} expected guests.
                 </p>
-                <div className="workspace-modal-box">
-                  <strong>Priority seating notes</strong>
-                  <p>{event.vip_seating_requirements || event.accessibility_requirements || 'No VIP or accessibility seating notes added yet.'}</p>
-                </div>
                 <div className="workspace-modal-actions">
-                  <button type="button" className="event-edit-button" onClick={() => { setActiveToolModal(null); setWizardOpen(true) }}>
-                    <Pencil size={14} /> Refine seating preferences
+                  <button
+                    type="button"
+                    className="event-bottom-back"
+                    disabled={lambdaBusy === 'validate_seating'}
+                    onClick={() => void runLambdaAction('validate_seating')}
+                  >
+                    {lambdaBusy === 'validate_seating' ? 'Validating…' : 'Validate seating'}
+                  </button>
+                  <button
+                    type="button"
+                    className="event-edit-button"
+                    disabled={lambdaBusy === 'generate_seating'}
+                    onClick={() => void runLambdaAction('generate_seating')}
+                  >
+                    {lambdaBusy === 'generate_seating' ? 'Generating…' : 'Generate seating'}
                   </button>
                 </div>
+
+                {lambdaResult && (
+                  <div className="workspace-modal-box" style={{ marginTop: 10 }}>
+                    <strong>{lambdaResult.action}: {lambdaResult.ok ? 'OK' : 'Issues found'}</strong>
+                    {lambdaResult.message && <p>{lambdaResult.message}</p>}
+                    {lambdaResult.errors?.map((err, i) => <p key={i} className="form-error">{err}</p>)}
+                    {lambdaResult.warnings?.map((w, i) => <p key={i}>{w}</p>)}
+                  </div>
+                )}
+
+                {assignments && assignments.length > 0 && (
+                  <div className="workspace-modal-box" style={{ marginTop: 10, maxHeight: 200, overflowY: 'auto' }}>
+                    {assignments.map((a) => (
+                      <div key={`${a.guest_id}-${a.table_id}`}>
+                        {a.guest_id} → {a.table_id}{a.seat_number ? ` (seat ${a.seat_number})` : ''}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             )}
+
             {activeToolModal === 'tasks' && (
               <>
                 <span className="form-kicker">06 · TASKS AND CHECKLIST</span>

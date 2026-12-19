@@ -1,9 +1,4 @@
-"""AWS Lambda entry point: runs the FastAPI app behind API Gateway or a Function URL.
-
-Lambda can only write to /tmp, and /tmp is wiped between cold starts, so the CSV
-files live in S3 when DATA_BUCKET is set. Without a bucket the files bundled in
-the zip are copied to /tmp (changes then last only while the container is warm).
-"""
+"""AWS Lambda entry point: runs the FastAPI app behind API Gateway or a Function URL."""
 import os
 import shutil
 import time
@@ -12,7 +7,6 @@ from pathlib import Path
 os.environ.setdefault("SEATING_DATA_DIR", "/tmp/data")  # before importing app
 
 from mangum import Mangum  # noqa: E402
-
 from app.main import app  # noqa: E402
 
 DATA_DIR = Path(os.environ["SEATING_DATA_DIR"])
@@ -33,7 +27,6 @@ def _s3():
 
 
 def sync_down():
-    """Make DATA_DIR match S3 (or the bundled files) before handling a request."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not BUCKET:
         if BUNDLED_DIR.is_dir():
@@ -50,7 +43,6 @@ def sync_down():
 
 
 def sync_up(since):
-    """Upload CSV files changed after `since` (an RSVP update rewrites two)."""
     if not BUCKET:
         return
     for f in DATA_DIR.glob("*.csv"):
@@ -60,7 +52,7 @@ def sync_up(since):
 
 def lambda_handler(event, context):
     sync_down()
-    started = time.time() - 1  # one second of slack for coarse file times
+    started = time.time() - 1
     response = _asgi_handler(event, context)
     if response.get("statusCode", 500) < 300:
         sync_up(started)
