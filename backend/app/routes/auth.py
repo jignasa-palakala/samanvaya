@@ -45,8 +45,8 @@ def _set_session_cookie(
         value=token,
         max_age=60 * 60 * 24 * (30 if remember_me else 1) if remember_me else None,
         httponly=True,
-        secure=not is_debug(),
-        samesite="lax",
+        secure=True,
+        samesite="none",
         path="/",
     )
 
@@ -157,8 +157,8 @@ def logout(response: Response) -> MessageResponse:
     response.delete_cookie(
         key=SESSION_COOKIE,
         httponly=True,
-        secure=not is_debug(),
-        samesite="lax",
+        secure=True,
+        samesite="none",
         path="/",
     )
     return MessageResponse(message="You have been signed out.")

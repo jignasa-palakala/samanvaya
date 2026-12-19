@@ -156,6 +156,14 @@ export function DashboardPage() {
     navigate(`/events/${event.id}`, { state: { event } })
   }
 
+  function openGuestPlanning() {
+    if (events.length > 0) {
+      navigate(`/events/${events[0].id}#event-workspace`, { state: { event: events[0] } })
+      return
+    }
+    scrollTo('events')
+  }
+
   async function handleEventSaved() {
     await refreshEvents()
     window.requestAnimationFrame(() => {
@@ -244,7 +252,9 @@ export function DashboardPage() {
             <span className="dashboard-card-label">THE PEOPLE YOU LOVE</span>
             <h2>Bring everyone together</h2>
             <p>Make room for every guest with a seating plan that feels just right.</p>
-            <span className="coming-soon">Guest planning is coming soon</span>
+            <button className="dashboard-card-cta" type="button" onClick={openGuestPlanning}>
+              Manage guests & seating <ArrowUpRight size={15} />
+            </button>
           </article>
         </section>
       </div>

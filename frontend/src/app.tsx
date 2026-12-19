@@ -9,6 +9,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
 import { SignupPage } from './pages/auth/SignupPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { EventDetailPage } from './pages/EventDetailPage'
+import { GuestManagementPage } from './pages/GuestManagementPage'
 import { VenueDesignerPage } from './pages/VenueDesignerPage'
 
 function ProtectedDashboard() {
@@ -64,7 +65,8 @@ export function App() {
     <Routes>
       <Route path="/" element={<ProtectedDashboard />} />
       <Route path="/dashboard" element={<ProtectedDashboard />} />
-      <Route path="/events/:eventId" element={<ProtectedEventPage />} />
+      <Route path="/events/:eventId" element={<EventDetailPage />} />
+      <Route path="/events/:eventId/guests" element={<GuestManagementPage />} />
       <Route path="/events/:eventId/venue-designer" element={<ProtectedVenueDesignerPage />} />
       <Route path="/*" element={<PublicAuthRoutes />} />
     </Routes>

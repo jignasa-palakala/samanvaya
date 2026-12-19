@@ -2,17 +2,15 @@ import hashlib
 import logging
 import os
 import secrets
-import sqlite3
 import uuid
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import Iterator
 from urllib.parse import urlencode
 
 import jwt
+from psycopg.errors import UniqueViolation
 from pwdlib import PasswordHash
 
+from app.database import get_connection
 from app.models.auth import AuthUser
 
 logger = logging.getLogger(__name__)
@@ -59,58 +57,15 @@ def google_authorization_url(client_id: str, redirect_uri: str, state: str) -> s
 
 
 class AuthService:
-    def __init__(self, database_path: str | None = None):
-        default_path = Path(__file__).resolve().parents[2] / "data" / "auth.sqlite3"
-        self.database_path = Path(
-            database_path or os.getenv("AUTH_DATABASE_PATH", str(default_path))
-        )
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize_database()
+    """Authentication logic backed by PostgreSQL (DATABASE_URL).
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        return connection
-
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        connection = self._connect()
-        try:
-            with connection:
-                yield connection
-        finally:
-            connection.close()
-
-    def _initialize_database(self) -> None:
-        with self._connection() as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS auth_users (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    email TEXT NOT NULL UNIQUE,
-                    phone TEXT,
-                    password_hash TEXT,
-                    google_sub TEXT UNIQUE,
-                    created_at TEXT NOT NULL
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS password_reset_tokens (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
-                    expires_at TEXT NOT NULL
-                )
-                """
-            )
+    Tables are created with schema.sql, not at runtime.
+    """
 
     @staticmethod
-    def _user_from_row(row: sqlite3.Row) -> AuthUser:
+    def _user_from_row(row: dict) -> AuthUser:
         return AuthUser(
-            id=row["id"],
+            id=str(row["id"]),
             name=row["name"],
             email=row["email"],
             phone=row["phone"],
@@ -176,12 +131,11 @@ class AuthService:
     ) -> AuthUser:
         user = AuthUser(id=str(uuid.uuid4()), name=name, email=email, phone=phone)
         try:
-            with self._connection() as connection:
+            with get_connection() as connection:
                 connection.execute(
                     """
-                    INSERT INTO auth_users
-                        (id, name, email, phone, password_hash, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO auth_users (id, name, email, phone, password_hash)
+                    VALUES (%s, %s, %s, %s, %s)
                     """,
                     (
                         user.id,
@@ -189,17 +143,16 @@ class AuthService:
                         user.email,
                         user.phone,
                         password_hasher.hash(password),
-                        datetime.now(timezone.utc).isoformat(),
                     ),
                 )
-        except sqlite3.IntegrityError as error:
+        except UniqueViolation as error:
             raise AuthError(409, "An account with this email already exists.") from error
         return user
 
     def authenticate(self, email: str, password: str) -> AuthUser:
-        with self._connection() as connection:
+        with get_connection() as connection:
             row = connection.execute(
-                "SELECT * FROM auth_users WHERE email = ?", (email,)
+                "SELECT * FROM auth_users WHERE email = %s", (email.strip(),)
             ).fetchone()
         if row is None or row["password_hash"] is None:
             raise AuthError(401, "Email or password is incorrect.")
@@ -208,78 +161,77 @@ class AuthService:
         return self._user_from_row(row)
 
     def get_user(self, user_id: str) -> AuthUser:
-        with self._connection() as connection:
+        expired = AuthError(401, "Your session has expired. Please sign in again.")
+        try:
+            uuid.UUID(user_id)
+        except ValueError as error:
+            raise expired from error
+        with get_connection() as connection:
             row = connection.execute(
-                "SELECT * FROM auth_users WHERE id = ?", (user_id,)
+                "SELECT * FROM auth_users WHERE id = %s", (user_id,)
             ).fetchone()
         if row is None:
-            raise AuthError(401, "Your session has expired. Please sign in again.")
+            raise expired
         return self._user_from_row(row)
 
     def create_password_reset(self, email: str) -> str | None:
-        with self._connection() as connection:
+        with get_connection() as connection:
             row = connection.execute(
-                "SELECT id FROM auth_users WHERE email = ?", (email,)
+                "SELECT id FROM auth_users WHERE email = %s", (email.strip(),)
             ).fetchone()
             if row is None:
                 return None
             token = secrets.token_urlsafe(32)
             token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-            expires_at = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
             connection.execute(
-                "DELETE FROM password_reset_tokens WHERE user_id = ?", (row["id"],)
+                "DELETE FROM password_reset_tokens WHERE user_id = %s", (row["id"],)
             )
             connection.execute(
                 """
                 INSERT INTO password_reset_tokens (token_hash, user_id, expires_at)
-                VALUES (?, ?, ?)
+                VALUES (%s, %s, now() + interval '30 minutes')
                 """,
-                (token_hash, row["id"], expires_at),
+                (token_hash, row["id"]),
             )
             return token
 
     def reset_password(self, token: str, password: str) -> None:
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        now = datetime.now(timezone.utc).isoformat()
-        with self._connection() as connection:
+        with get_connection() as connection:
+            # Consume the token atomically so it can only be used once.
             row = connection.execute(
                 """
-                SELECT user_id FROM password_reset_tokens
-                WHERE token_hash = ? AND expires_at > ?
+                DELETE FROM password_reset_tokens
+                WHERE token_hash = %s AND expires_at > now()
+                RETURNING user_id
                 """,
-                (token_hash, now),
+                (token_hash,),
             ).fetchone()
             if row is None:
                 raise AuthError(400, "This password reset link is invalid or expired.")
             connection.execute(
-                "UPDATE auth_users SET password_hash = ? WHERE id = ?",
+                "UPDATE auth_users SET password_hash = %s WHERE id = %s",
                 (password_hasher.hash(password), row["user_id"]),
             )
             connection.execute(
-                "DELETE FROM password_reset_tokens WHERE user_id = ?", (row["user_id"],)
+                "DELETE FROM password_reset_tokens WHERE user_id = %s", (row["user_id"],)
             )
 
     def create_or_link_google_user(
         self, email: str, name: str, google_sub: str
     ) -> AuthUser:
-        with self._connection() as connection:
+        with get_connection() as connection:
             row = connection.execute(
-                "SELECT * FROM auth_users WHERE google_sub = ?", (google_sub,)
+                "SELECT * FROM auth_users WHERE google_sub = %s", (google_sub,)
             ).fetchone()
             if row is not None:
                 return self._user_from_row(row)
 
             row = connection.execute(
-                "SELECT * FROM auth_users WHERE email = ?", (email,)
+                "UPDATE auth_users SET google_sub = %s WHERE email = %s RETURNING *",
+                (google_sub, email),
             ).fetchone()
             if row is not None:
-                connection.execute(
-                    "UPDATE auth_users SET google_sub = ? WHERE id = ?",
-                    (google_sub, row["id"]),
-                )
-                row = connection.execute(
-                    "SELECT * FROM auth_users WHERE id = ?", (row["id"],)
-                ).fetchone()
                 return self._user_from_row(row)
 
             user = AuthUser(
@@ -287,15 +239,9 @@ class AuthService:
             )
             connection.execute(
                 """
-                INSERT INTO auth_users (id, name, email, google_sub, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO auth_users (id, name, email, google_sub)
+                VALUES (%s, %s, %s, %s)
                 """,
-                (
-                    user.id,
-                    user.name,
-                    user.email,
-                    google_sub,
-                    datetime.now(timezone.utc).isoformat(),
-                ),
+                (user.id, user.name, user.email, google_sub),
             )
             return user
