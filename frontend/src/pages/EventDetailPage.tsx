@@ -3,7 +3,6 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUpRight,
-  CheckCircle2,
   ChevronDown,
   ClipboardList,
   Compass,
@@ -779,7 +778,7 @@ async function handleCopyRsvpLink() {
           meta: assignments?.length ? `${assignments.length} assigned · ~${estimatedTables} tables` : `${event.seating_preference} tables · ~${estimatedTables} tables`,
           icon: <Sparkles size={20} />,
           actionLabel: 'View seating plan',
-          onAction: () => { setLambdaResult(null); setActiveToolModal('seating') },
+          onAction: () => navigate(`/events/${event.id}/seating`, { state: { event } }),
       },
       {
         priority: '05',

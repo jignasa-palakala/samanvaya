@@ -98,6 +98,7 @@ export async function invokeSeatingLambda(payload: {
   tables?: VenueTableRecord[]
   rsvp_update?: { guest_id: string; rsvp_status: GuestRecord['rsvp_status'] }
   assignments?: SeatingAssignment[]
+  time_limit_seconds?: number
 }): Promise<LambdaResponse> {
   const { data } = await axios.post<LambdaResponse>(LAMBDA_ENDPOINT, payload)
   return data

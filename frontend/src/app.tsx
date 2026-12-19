@@ -1,4 +1,3 @@
-
 import { useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './contexts/AuthContext'
@@ -12,6 +11,7 @@ import { EventDetailPage } from './pages/EventDetailPage'
 import { GuestManagementPage } from './pages/GuestManagementPage'
 import { VenueDesignerPage } from './pages/VenueDesignerPage'
 import { RsvpPage } from './pages/RsvpPage'
+import { SeatingPlanPage } from './pages/SeatingPlanPage'
 
 function ProtectedDashboard() {
   const { user, isLoading } = useAuth()
@@ -27,6 +27,14 @@ function ProtectedVenueDesignerPage() {
   if (isLoading) return <div className="route-loading" role="status">Preparing the venue studio…</div>
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />
   return <VenueDesignerPage />
+}
+
+function ProtectedSeatingPlanPage() {
+  const { user, isLoading } = useAuth()
+  const location = useLocation()
+  if (isLoading) return <div className="route-loading" role="status">Preparing the seating plan…</div>
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />
+  return <SeatingPlanPage />
 }
 
 function PublicAuthRoutes() {
@@ -60,6 +68,7 @@ export function App() {
       <Route path="/dashboard" element={<ProtectedDashboard />} />
       <Route path="/events/:eventId" element={<EventDetailPage />} />
       <Route path="/events/:eventId/guests" element={<GuestManagementPage />} />
+      <Route path="/events/:eventId/seating" element={<ProtectedSeatingPlanPage />} />
       <Route path="/events/:eventId/venue-designer" element={<ProtectedVenueDesignerPage />} />
       <Route path="/rsvp/:eventId" element={<RsvpPage />} />
       <Route path="/rsvp/:eventId/:guestId" element={<RsvpPage />} />

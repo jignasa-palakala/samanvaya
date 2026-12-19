@@ -3,7 +3,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.models.schemas import SeatingRequest, SeatingResponse
+from app.models.schemas import DEFAULT_TIME_LIMIT, SeatingRequest, SeatingResponse
 from app.services import seating_optimizer
 from app.services.validator import VALID_RSVP, DataError, validate_guest_records
 
@@ -36,6 +36,7 @@ class SeatingLambdaRequest(BaseModel):
     tables: Optional[list[dict[str, Any]]] = None
     rsvp_update: Optional[dict[str, Any]] = None
     assignments: Optional[list[dict[str, Any]]] = None
+    time_limit_seconds: Optional[float] = None
 
 
 def _limit(messages: list[str]) -> list[str]:
@@ -79,9 +80,50 @@ def _update_rsvp(payload: SeatingLambdaRequest) -> dict:
             "message": f"RSVP for {guest_id} set to {status}.", "guests": updated}
 
 
+def _generate_seating(payload: SeatingLambdaRequest) -> dict:
+    limit = min(max(payload.time_limit_seconds or DEFAULT_TIME_LIMIT, 1), 300)
+    previous = {str(a.get("guest_id")): str(a.get("table_id"))
+                for a in payload.assignments or []
+                if a.get("guest_id") and a.get("table_id")} or None
+    try:
+        plan, seated, flags, summary = seating_optimizer.plan_from_records(
+            payload.guests or [], payload.tables or [], previous, limit)
+    except ValueError as error:
+        return {"ok": False, "action": payload.action,
+                "message": "Could not create a seating plan.", "errors": [str(error)]}
+    declined = len(payload.guests or []) - len(seated)
+    return {
+        "ok": True,
+        "action": payload.action,
+        "message": f"Seated {len(seated)} guests at {len(set(plan.values()))} tables.",
+        "assignments": [{"guest_id": g, "table_id": t} for g, t in sorted(plan.items())],
+        "validation": flags,
+        "summary": {**summary, "declined_guests": declined},
+    }
+
+
+def _validate_seating(payload: SeatingLambdaRequest) -> dict:
+    try:
+        flags, problems = seating_optimizer.check_records(
+            payload.guests or [], payload.tables or [], payload.assignments or [])
+    except ValueError as error:
+        return {"ok": False, "action": payload.action,
+                "message": "Could not check the seating plan.", "errors": [str(error)]}
+    return {
+        "ok": not problems,
+        "action": payload.action,
+        "message": "Seating plan passes every rule." if not problems
+                   else f"Found {len(problems)} problem(s) in the seating plan.",
+        "errors": _limit(problems),
+        "validation": flags,
+    }
+
+
 ACTIONS = {
     "validate_guests": _validate_guests,
     "update_rsvp": _update_rsvp,
+    "generate_seating": _generate_seating,
+    "validate_seating": _validate_seating,
 }
 
 
