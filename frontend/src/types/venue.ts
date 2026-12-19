@@ -41,7 +41,46 @@ export interface VenueLayout {
   metadata: {
     zoom?: number
     snapToGrid?: boolean
+    layoutVersion?: number
+    coordinateSpace?: 'venue-units' | 'legacy-unverified' | 'canvas-pixels'
+    canonicalUnit?: 'metres'
+    accessibilityRequirements?: string
+    [key: string]: unknown
   }
   created_at?: string
   updated_at?: string
+}
+
+export interface GeneratedVenueObject extends Omit<VenueObject, 'category' | 'chairCount' | 'chairArrangement'> {
+  category: FurnitureCategory
+  chair_count?: number
+  chair_arrangement?: 'around' | 'paired' | 'none'
+}
+
+export interface LayoutGenerationSummary {
+  method: 'llm+geometry' | 'algorithmic_fallback'
+  guest_count: number
+  required_tables: number
+  placed_tables: number
+  estimated_capacity: number
+  feasible: boolean
+  warnings: string[]
+  style_summary: string
+  arrangement_notes: string
+}
+
+export interface GeneratedVenueLayout {
+  event_id: string
+  venue: VenueLayout['venue']
+  objects: GeneratedVenueObject[]
+  generation: LayoutGenerationSummary
+  metadata: VenueLayout['metadata'] & {
+    generator: 'deterministic-geometry'
+    aiProvider: 'openai' | 'none'
+    aiModel: string | null
+    canonicalUnit: 'metres'
+    coordinateSpace: 'venue-units'
+    layoutVersion: number
+    accessibilityRequirements: string
+  }
 }

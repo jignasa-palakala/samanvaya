@@ -1,7 +1,11 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+VenueUnit = Literal["feet", "metres"]
+CompassPoint = Literal["North", "South", "East", "West"]
+SeatingStyle = Literal["Round", "Long", "Mixed"]
 
 
 class LayoutWrite(BaseModel):
@@ -14,40 +18,77 @@ class LayoutGenerationRequest(BaseModel):
     venue_name: str = Field(min_length=1, max_length=160)
     length: float = Field(gt=0, le=100000)
     width: float = Field(gt=0, le=100000)
-    unit: str = Field(pattern=r"^(feet|metres)$")
-    venue_type: str = Field(default="Indoor")
+    unit: VenueUnit
+    venue_type: Literal["Indoor", "Outdoor", "Mixed"] = "Indoor"
     guest_count: int = Field(ge=1, le=50000)
-    seating_style: str = Field(default="Round")
+    seating_style: SeatingStyle = "Round"
     table_capacity: int = Field(ge=1, le=100)
-    stage_position: str = Field(default="North")
+    stage_position: CompassPoint = "North"
+    mandap: bool = False
     dance_floor: bool = True
     buffet: bool = True
-    entrance_location: str = Field(default="South")
-    exit_location: str = Field(default="North")
+    entrance_location: CompassPoint = "South"
+    exit_location: CompassPoint = "North"
     accessibility_requirements: str = Field(default="", max_length=2000)
     instructions: str = Field(default="", max_length=4000)
 
 
+class VenueDesignRequirements(BaseModel):
+    seating_style: SeatingStyle | None
+    stage_position: CompassPoint | None
+    mandap: bool | None
+    dance_floor: bool | None
+    buffet: bool | None
+    entrance_location: CompassPoint | None
+    exit_location: CompassPoint | None
+    accessibility_requirements: str = Field(max_length=2000)
+    style_summary: str = Field(max_length=160)
+    arrangement_notes: str = Field(max_length=800)
+
+
 class LayoutObject(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
     id: str
     type: str
     name: str
     category: str
-    x: float
-    y: float
-    width: float
-    height: float
-    rotation: float = 0
+    x: float = Field(allow_inf_nan=False)
+    y: float = Field(allow_inf_nan=False)
+    width: float = Field(gt=0, allow_inf_nan=False)
+    height: float = Field(gt=0, allow_inf_nan=False)
+    rotation: float = Field(default=0, allow_inf_nan=False)
     fill: str = "#F8F5EF"
     accent: str = "#C6A46A"
     locked: bool = False
-    capacity: int | None = None
-    chair_count: int | None = None
-    chair_arrangement: str | None = None
+    capacity: int | None = Field(default=None, ge=0, le=100)
+    chair_count: int | None = Field(
+        default=None,
+        ge=0,
+        le=16,
+        validation_alias=AliasChoices("chair_count", "chairCount"),
+    )
+    chair_arrangement: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("chair_arrangement", "chairArrangement"),
+    )
     accessibility: bool = False
     label: str | None = None
-    unit: str = "metres"
+    unit: VenueUnit | None = None
     parent_id: str | None = None
+
+
+class LayoutValidationVenue(BaseModel):
+    length: float = Field(gt=0, le=100000, allow_inf_nan=False)
+    width: float = Field(gt=0, le=100000, allow_inf_nan=False)
+    unit: VenueUnit
+
+
+class LayoutValidationRequest(BaseModel):
+    venue: LayoutValidationVenue
+    objects: list[LayoutObject] = Field(default_factory=list)
+    accessibility_requirements: str = Field(default="", max_length=2000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class GeneratedLayoutResponse(BaseModel):
@@ -55,6 +96,7 @@ class GeneratedLayoutResponse(BaseModel):
     venue: dict[str, Any]
     objects: list[LayoutObject]
     metadata: dict[str, Any]
+    generation: dict[str, Any]
 
 
 class LayoutResponse(LayoutWrite):

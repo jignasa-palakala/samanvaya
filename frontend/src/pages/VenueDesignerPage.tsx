@@ -15,7 +15,7 @@ import { eventsService } from '../services/events'
 import { layoutsService } from '../services/layouts'
 import { getApiError } from '../services/api'
 import type { WeddingEvent } from '../types/events'
-import type { VenueLayout, VenueObject } from '../types/venue'
+import type { LayoutGenerationSummary, VenueLayout, VenueObject } from '../types/venue'
 import { validateLayout, type LayoutWarning } from '../utils/layoutValidation'
 import { canvasToWorld, venuePixels } from '../utils/worldCoordinates'
 
@@ -32,13 +32,17 @@ export function VenueDesignerPage() {
   const [panMode, setPanMode] = useState(false)
   const [placementNotice, setPlacementNotice] = useState('')
   const [pendingGenerated, setPendingGenerated] = useState<VenueObject[] | null>(null)
+  const [pendingGeneration, setPendingGeneration] = useState<LayoutGenerationSummary | null>(null)
+  const [pendingAccessibilityRequirements, setPendingAccessibilityRequirements] = useState('')
+  const [layoutAccessibilityRequirements, setLayoutAccessibilityRequirements] = useState('')
   const [setupOpen, setSetupOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   const [validationOpen, setValidationOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved')
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved' | 'error'>('unsaved')
   const [saveError, setSaveError] = useState('')
+  const [legacyCoordinatesNeedReview, setLegacyCoordinatesNeedReview] = useState(false)
   const [history, setHistory] = useState<VenueObject[][]>([])
   const [future, setFuture] = useState<VenueObject[][]>([])
   const [aiText, setAiText] = useState('')
@@ -46,8 +50,10 @@ export function VenueDesignerPage() {
   const [aiTableCapacity, setAiTableCapacity] = useState(10)
   const [aiMode, setAiMode] = useState<'Round' | 'Long' | 'Mixed'>('Round')
   const [aiStagePosition, setAiStagePosition] = useState<'North' | 'South' | 'East' | 'West'>('North')
+  const [aiMandap, setAiMandap] = useState(false)
   const [aiDanceFloor, setAiDanceFloor] = useState(true)
   const [aiBuffet, setAiBuffet] = useState(true)
+  const [generating, setGenerating] = useState(false)
   const [warnings, setWarnings] = useState<LayoutWarning[]>([])
   const [setup, setSetup] = useState<VenueSetup>({
     name: '', venueType: 'Indoor', shape: 'Rectangle', length: 120, width: 90,
@@ -60,10 +66,11 @@ export function VenueDesignerPage() {
       .then(([freshEvent, saved]) => {
         setEvent(freshEvent)
         setAiGuests(freshEvent.expected_guest_count)
-        setAiTableCapacity(freshEvent.preferred_table_capacity)
+        setAiTableCapacity(Math.min(12, freshEvent.preferred_table_capacity))
+        setLayoutAccessibilityRequirements(freshEvent.accessibility_requirements || '')
         setSetup({
           name: freshEvent.venue_name,
-          venueType: freshEvent.venue_setting === 'Indoor' ? 'Indoor' : 'Outdoor',
+          venueType: freshEvent.venue_setting,
           shape: 'Rectangle',
           length: freshEvent.venue_length,
           width: freshEvent.venue_width,
@@ -73,11 +80,35 @@ export function VenueDesignerPage() {
           exit: 'North',
         })
         if (saved) {
-          setObjects(saved.objects.map((item) => ({
-            ...item,
-            unit: item.unit ?? saved.venue.unit ?? 'feet',
-          })))
-          setSetup((previous) => ({ ...previous, name: saved.venue.name || previous.name }))
+          setLegacyCoordinatesNeedReview(saved.metadata.legacyCoordinateReview === true)
+          setLayoutAccessibilityRequirements(
+            saved.metadata.accessibilityRequirements ?? freshEvent.accessibility_requirements ?? '',
+          )
+          const objectUnit = saved.venue.unit ?? 'feet'
+          setObjects(saved.objects.map((item) => {
+            const sourceUnit = item.unit ?? objectUnit
+            const factor = sourceUnit === objectUnit ? 1 : objectUnit === 'feet' ? 3.28084 : 0.3048
+            return {
+              ...item,
+              x: item.x * factor,
+              y: item.y * factor,
+              width: item.width * factor,
+              height: item.height * factor,
+              unit: objectUnit,
+            }
+          }))
+          setSetup((previous) => ({
+            ...previous,
+            name: saved.venue.name || previous.name,
+            length: saved.venue.length,
+            width: saved.venue.width,
+            unit: saved.venue.unit,
+            venueType: saved.venue.venueType,
+          }))
+          setSaveStatus('saved')
+        } else {
+          setLegacyCoordinatesNeedReview(false)
+          setSaveStatus('unsaved')
         }
       })
       .catch((error) => setSaveError(getApiError(error, 'Could not load the venue designer.')))
@@ -90,6 +121,7 @@ export function VenueDesignerPage() {
     setHistory((previous) => [...previous.slice(-49), objects])
     setFuture([])
     setObjects(next)
+    setSaveStatus('unsaved')
   }, [objects])
 
   const undo = useCallback(() => {
@@ -98,6 +130,7 @@ export function VenueDesignerPage() {
     setFuture((current) => [objects, ...current])
     setHistory((current) => current.slice(0, -1))
     setObjects(previous)
+    setSaveStatus('unsaved')
   }, [history, objects])
 
   const redo = useCallback(() => {
@@ -106,6 +139,7 @@ export function VenueDesignerPage() {
     setHistory((current) => [...current, objects])
     setFuture((current) => current.slice(1))
     setObjects(next)
+    setSaveStatus('unsaved')
   }, [future, objects])
 
   useEffect(() => {
@@ -140,7 +174,15 @@ export function VenueDesignerPage() {
       event_id: eventId,
       venue: { name: setup.name, length: setup.length, width: setup.width, unit: setup.unit, venueType: setup.venueType },
       objects,
-      metadata: { zoom, snapToGrid: snap },
+      metadata: {
+        zoom,
+        snapToGrid: snap,
+        layoutVersion: legacyCoordinatesNeedReview ? 1 : 2,
+        coordinateSpace: legacyCoordinatesNeedReview ? 'legacy-unverified' : 'venue-units',
+        canonicalUnit: 'metres',
+        accessibilityRequirements: layoutAccessibilityRequirements,
+        ...(legacyCoordinatesNeedReview ? { legacyCoordinateReview: true } : {}),
+      },
     }
     try {
       await layoutsService.save(eventId, layout)
@@ -191,14 +233,32 @@ export function VenueDesignerPage() {
   }
 
   function applyTemplate(templateId: string) {
-    const generated = generateTemplate(templateId, venueWidth, venueHeight, aiGuests, aiTableCapacity)
+    const generated = generateTemplate(templateId, setup.length, setup.width, aiGuests, aiTableCapacity, setup.unit)
     commit(generated)
     setTemplateOpen(false)
   }
 
+  function saveVenueSetup(next: VenueSetup) {
+    const factor = setup.unit === next.unit ? 1 : next.unit === 'feet' ? 3.28084 : 0.3048
+    if (factor !== 1) {
+      commit(objects.map((item) => ({
+        ...item,
+        x: item.x * factor,
+        y: item.y * factor,
+        width: item.width * factor,
+        height: item.height * factor,
+        unit: next.unit,
+      })))
+    } else {
+      setSaveStatus('unsaved')
+    }
+    setSetup(next)
+    setSetupOpen(false)
+  }
+
   async function generateTemplateLayout() {
     if (!eventId) return
-    setSaveStatus('saving')
+    setGenerating(true)
     setSaveError('')
     try {
       const generated = await layoutsService.generate(eventId, {
@@ -211,6 +271,7 @@ export function VenueDesignerPage() {
         seating_style: aiMode,
         table_capacity: aiTableCapacity,
         stage_position: aiStagePosition,
+        mandap: aiMandap,
         dance_floor: aiDanceFloor,
         buffet: aiBuffet,
         entrance_location: setup.entrance,
@@ -218,27 +279,27 @@ export function VenueDesignerPage() {
         accessibility_requirements: event?.accessibility_requirements || '',
         instructions: aiText,
       })
-      const normalized = generated.objects.map((item) => ({
-        ...item,
-        category: item.category as VenueObject['category'],
-        chairCount: (item as unknown as { chair_count?: number }).chair_count,
-        chairArrangement: (item as unknown as { chair_arrangement?: 'around' | 'paired' | 'none' }).chair_arrangement,
-        unit: setup.unit,
-        ...(setup.unit === 'feet' && item.unit === 'metres'
-          ? {
-              x: item.x * 3.28084,
-              y: item.y * 3.28084,
-              width: item.width * 3.28084,
-              height: item.height * 3.28084,
-            }
-          : {}),
-      })) as VenueObject[]
+      const normalized = generated.objects.map((item): VenueObject => {
+        const factor = item.unit === setup.unit ? 1 : setup.unit === 'feet' ? 3.28084 : 0.3048
+        return {
+          ...item,
+          chairCount: item.chair_count,
+          chairArrangement: item.chair_arrangement,
+          x: item.x * factor,
+          y: item.y * factor,
+          width: item.width * factor,
+          height: item.height * factor,
+          unit: setup.unit,
+        }
+      })
       setPendingGenerated(normalized)
-      setSaveStatus('saved')
+      setPendingGeneration(generated.generation)
+      setPendingAccessibilityRequirements(generated.metadata.accessibilityRequirements)
       setAiOpen(false)
     } catch (error) {
-      setSaveStatus('error')
       setSaveError(getApiError(error, 'Could not generate a layout. Try a template instead.'))
+    } finally {
+      setGenerating(false)
     }
   }
 
@@ -248,13 +309,27 @@ export function VenueDesignerPage() {
       event_id: eventId,
       venue: { name: setup.name, length: setup.length, width: setup.width, unit: setup.unit, venueType: setup.venueType },
       objects,
-      metadata: { zoom, snapToGrid: snap },
+      metadata: {
+        zoom,
+        snapToGrid: snap,
+        layoutVersion: 2,
+        coordinateSpace: 'venue-units',
+        canonicalUnit: 'metres',
+        accessibilityRequirements: layoutAccessibilityRequirements,
+      },
     }
     try {
       const result = await layoutsService.validate(eventId, layout)
       setWarnings(result.warnings)
-    } catch {
-      setWarnings(validateLayout(objects, setup.length, setup.width))
+    } catch (error) {
+      setWarnings([
+        {
+          level: 'warning',
+          title: 'Server validation unavailable',
+          detail: getApiError(error, 'Could not verify the layout with the geometry validator.'),
+        },
+        ...validateLayout(objects, setup.length, setup.width),
+      ])
     }
     setValidationOpen(true)
   }
@@ -287,12 +362,13 @@ export function VenueDesignerPage() {
           <button type="button" className="venue-icon-button" onClick={undo} disabled={!history.length} title="Undo"><Undo2 size={16} /></button>
           <button type="button" className="venue-icon-button" onClick={redo} disabled={!future.length} title="Redo"><Redo2 size={16} /></button>
           <div className="venue-zoom">
-            <button type="button" onClick={() => setZoom((value) => Math.max(0.4, value - 0.1))}><Minus size={14} /></button>
+            <button type="button" onClick={() => { setZoom((value) => Math.max(0.4, value - 0.1)); setSaveStatus('unsaved') }}><Minus size={14} /></button>
             <span>{Math.round(zoom * 100)}%</span>
-            <button type="button" onClick={() => setZoom((value) => Math.min(2, value + 0.1))}><Plus size={14} /></button>
+            <button type="button" onClick={() => { setZoom((value) => Math.min(2, value + 0.1)); setSaveStatus('unsaved') }}><Plus size={14} /></button>
           </div>
           <button type="button" className="venue-save" onClick={saveLayout} disabled={saveStatus === 'saving'}>
-            {saveStatus === 'saved' ? <Check size={15} /> : <Save size={15} />} {saveStatus === 'saving' ? 'Saving…' : 'Save layout'}
+            {saveStatus === 'saved' ? <Check size={15} /> : <Save size={15} />}
+            {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? 'Saved' : 'Save layout'}
           </button>
           <button type="button" className="venue-preview" onClick={() => setExportOpen(true)}><Eye size={15} /> Preview / Export</button>
         </div>
@@ -308,11 +384,20 @@ export function VenueDesignerPage() {
         />
 
         <section className="venue-canvas-column">
+          {legacyCoordinatesNeedReview && (
+            <div className="venue-warning warning" role="alert">
+              <strong>Legacy coordinates need review</strong>
+              <p>Original positions were preserved because their units could not be verified. Review or correct the layout before saving it as current.</p>
+              <button type="button" onClick={() => { setLegacyCoordinatesNeedReview(false); setSaveStatus('unsaved') }}>
+                I reviewed and corrected the coordinates
+              </button>
+            </div>
+          )}
           <div className="venue-canvas-controls">
             <button type="button" onClick={() => setSetupOpen(true)}><Grid3X3 size={15} /> {setup.length} × {setup.width} {setup.unit}</button>
-            <button type="button" className={snap ? 'is-active' : ''} onClick={() => setSnap((value) => !value)}>Snap to grid</button>
+            <button type="button" className={snap ? 'is-active' : ''} onClick={() => { setSnap((value) => !value); setSaveStatus('unsaved') }}>Snap to grid</button>
             <button type="button" className={panMode ? 'is-active' : ''} onClick={() => setPanMode((value) => !value)}><Hand size={14} /> Pan</button>
-            <button type="button" onClick={() => { setZoom(0.9); canvasRef.current?.fit() }}><Maximize2 size={14} /> Fit</button>
+            <button type="button" onClick={() => { setZoom(0.9); setSaveStatus('unsaved'); canvasRef.current?.fit() }}><Maximize2 size={14} /> Fit</button>
             <button type="button" onClick={() => setTemplateOpen(true)}>Templates</button>
             <button type="button" onClick={runValidation}>Validation</button>
           </div>
@@ -325,7 +410,7 @@ export function VenueDesignerPage() {
             }}
           >
             <div className="venue-canvas-ruler">
-              Scale {setup.unit === 'metres' ? '1 px = 0.125 m' : '1 px = 0.4 ft'} · {setup.length} × {setup.width} {setup.unit} · {setup.venueType}
+                Scale {setup.unit === 'metres' ? '1 px = 0.125 m' : '1 px = 0.410 ft'} · {setup.length} × {setup.width} {setup.unit} · {setup.venueType}
             </div>
             <FloorPlanCanvas
               ref={canvasRef}
@@ -355,46 +440,82 @@ export function VenueDesignerPage() {
 
       <button type="button" className="venue-ai-button" onClick={() => setAiOpen(true)}><Sparkles size={16} /> Design with AI</button>
 
-      {setupOpen && <VenueSetupDialog initial={setup} onClose={() => setSetupOpen(false)} onSave={(next) => { setSetup(next); setSetupOpen(false) }} />}
+      {setupOpen && <VenueSetupDialog initial={setup} onClose={() => setSetupOpen(false)} onSave={saveVenueSetup} />}
 
       {aiOpen && (
         <div className="venue-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setAiOpen(false)}>
           <section className="venue-modal venue-ai-modal" role="dialog" aria-modal="true">
             <button type="button" className="venue-modal-close" onClick={() => setAiOpen(false)}><X size={18} /></button>
-            <span className="venue-panel-kicker">Template-assisted design</span>
+            <span className="venue-panel-kicker">Hybrid AI + geometry</span>
             <h2>Design with AI</h2>
-            <p className="venue-ai-note">No AI provider is configured. This tool creates an editable template-based layout, clearly labelled rather than as an AI-generated result.</p>
+            <p className="venue-ai-note">When configured, AI interprets your requirements and the geometry engine creates the editable 2D plan. If AI is unavailable, the form selections are used and the result is labeled as an algorithmic fallback.</p>
             <label className="venue-ai-text">Natural-language requirements<textarea value={aiText} onChange={(event) => setAiText(event.target.value)} placeholder="Elegant Indian wedding reception for 300 guests, stage at the north, dance floor in the centre…" /></label>
             <div className="venue-modal-grid">
               <label>Expected guests<input type="number" min={1} value={aiGuests} onChange={(event) => setAiGuests(Number(event.target.value))} /></label>
               <label>Seating arrangement<select value={aiMode} onChange={(event) => setAiMode(event.target.value as typeof aiMode)}><option>Round</option><option>Long</option><option>Mixed</option></select></label>
-              <label>Preferred table capacity<input type="number" min={1} value={aiTableCapacity} onChange={(event) => setAiTableCapacity(Number(event.target.value))} /></label>
+              <label>Preferred table capacity<input type="number" min={1} max={12} value={aiTableCapacity} onChange={(event) => setAiTableCapacity(Number(event.target.value))} /></label>
               <label>Venue setting<select value={setup.venueType} onChange={(event) => setSetup({ ...setup, venueType: event.target.value as VenueSetup['venueType'] })}><option>Indoor</option><option>Outdoor</option><option>Mixed</option></select></label>
               <label>Stage position<select value={aiStagePosition} onChange={(event) => setAiStagePosition(event.target.value as typeof aiStagePosition)}><option>North</option><option>South</option><option>East</option><option>West</option></select></label>
+              <label>Mandap<select value={aiMandap ? 'Yes' : 'No'} onChange={(event) => setAiMandap(event.target.value === 'Yes')}><option>No</option><option>Yes</option></select></label>
               <label>Dance floor<select value={aiDanceFloor ? 'Yes' : 'No'} onChange={(event) => setAiDanceFloor(event.target.value === 'Yes')}><option>Yes</option><option>No</option></select></label>
               <label>Buffet zone<select value={aiBuffet ? 'Yes' : 'No'} onChange={(event) => setAiBuffet(event.target.value === 'Yes')}><option>Yes</option><option>No</option></select></label>
             </div>
-            <button type="button" className="venue-primary" onClick={generateTemplateLayout}><Sparkles size={15} /> Generate editable template layout</button>
+            <button type="button" className="venue-primary" onClick={generateTemplateLayout} disabled={generating}>
+              <Sparkles size={15} /> {generating ? 'Interpreting requirements…' : 'Generate editable floor plan'}
+            </button>
           </section>
         </div>
       )}
 
-      {pendingGenerated && (
-        <div className="venue-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setPendingGenerated(null)}>
+      {pendingGenerated && pendingGeneration && (
+        <div className="venue-modal-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) {
+            setPendingGenerated(null)
+            setPendingGeneration(null)
+            setPendingAccessibilityRequirements('')
+          }
+        }}>
           <section className="venue-modal" role="dialog" aria-modal="true" aria-label="Generated layout review">
-            <button type="button" className="venue-modal-close" onClick={() => setPendingGenerated(null)}><X size={18} /></button>
-            <span className="venue-panel-kicker">Template-based layout ready</span>
+            <button type="button" className="venue-modal-close" onClick={() => {
+              setPendingGenerated(null)
+              setPendingGeneration(null)
+              setPendingAccessibilityRequirements('')
+            }}><X size={18} /></button>
+            <span className="venue-panel-kicker">
+              {pendingGeneration.method === 'llm+geometry' ? 'AI requirements + geometry' : 'Algorithmic fallback'}
+            </span>
             <h2>Apply this layout?</h2>
-            <p className="venue-ai-note">This generated layout contains {pendingGenerated.length} editable furniture and venue objects. Your current canvas has not changed until you confirm.</p>
+            <p className="venue-ai-note">
+              {pendingGeneration.feasible ? 'Geometry checks found a feasible layout.' : 'Geometry checks found issues; review the warnings before applying.'}
+              {' '}Estimated capacity: {pendingGeneration.estimated_capacity} of {pendingGeneration.guest_count} guests.
+              {' '}{pendingGeneration.placed_tables} of {pendingGeneration.required_tables} required tables placed.
+              {' '}This layout has {pendingGenerated.length} editable objects and is not saved until you save it.
+            </p>
+            {pendingGeneration.style_summary && <p>{pendingGeneration.style_summary}</p>}
+            {pendingGeneration.arrangement_notes && <p>{pendingGeneration.arrangement_notes}</p>}
+            {pendingGeneration.warnings.length > 0 && (
+              <div className="venue-warning-list">
+                {pendingGeneration.warnings.map((warning, index) => (
+                  <div className="venue-warning warning" key={`${index}-${warning}`}><p>{warning}</p></div>
+                ))}
+              </div>
+            )}
             <div className="venue-export-actions">
-              <button type="button" onClick={() => setPendingGenerated(null)}>Keep current layout</button>
+              <button type="button" onClick={() => {
+                setPendingGenerated(null)
+                setPendingGeneration(null)
+                setPendingAccessibilityRequirements('')
+              }}>Keep current layout</button>
               <button type="button" className="venue-primary" onClick={() => {
                 commit(pendingGenerated)
                 setSelectedId(pendingGenerated[0]?.id ?? null)
+                setLayoutAccessibilityRequirements(pendingAccessibilityRequirements)
                 setPendingGenerated(null)
+                setPendingGeneration(null)
+                setPendingAccessibilityRequirements('')
                 setPlacementNotice('Generated layout applied')
                 window.setTimeout(() => setPlacementNotice(''), 1800)
-              }}>Apply generated layout</button>
+              }}>{pendingGeneration.feasible ? 'Apply generated layout' : 'Apply layout anyway'}</button>
             </div>
           </section>
         </div>

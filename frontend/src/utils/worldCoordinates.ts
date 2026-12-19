@@ -1,7 +1,7 @@
 export type MeasurementUnit = 'feet' | 'metres'
 
 export function pixelsPerWorldUnit(unit: MeasurementUnit): number {
-  return unit === 'metres' ? 8 : 2.5
+  return unit === 'metres' ? 8 : 8 * 0.3048
 }
 
 export function venuePixels(length: number, width: number, unit: MeasurementUnit): [number, number] {

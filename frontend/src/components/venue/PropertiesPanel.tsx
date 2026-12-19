@@ -25,6 +25,9 @@ export function PropertiesPanel({ object, unit, onChange, onDuplicate, onDelete 
   const numberChange = (field: 'x' | 'y' | 'width' | 'height' | 'rotation', value: string) => {
     onChange({ ...object, [field]: Number(value) })
   }
+  const isSeatingTable = object.type.startsWith('round_table')
+    || object.type.startsWith('rect_table')
+    || object.type === 'banquet_table'
 
   return (
     <aside className="venue-properties">
@@ -50,11 +53,11 @@ export function PropertiesPanel({ object, unit, onChange, onDuplicate, onDelete 
         <label>Fill<input type="color" value={object.fill} onChange={(event) => onChange({ ...object, fill: event.target.value })} /></label>
         <label>Accent<input type="color" value={object.accent} onChange={(event) => onChange({ ...object, accent: event.target.value })} /></label>
       </div>
-      {(object.category === 'Dining') && (
+      {isSeatingTable && (
         <div className="venue-table-settings">
           <strong>Table seating</strong>
-          <label>Capacity<input type="number" min={1} value={object.capacity ?? 0} onChange={(event) => onChange({ ...object, capacity: Number(event.target.value) })} /></label>
-          <label>Chair count<input type="number" min={0} value={object.chairCount ?? 0} onChange={(event) => onChange({ ...object, chairCount: Number(event.target.value) })} /></label>
+          <label>Capacity<input type="number" min={1} max={16} value={object.capacity ?? 0} onChange={(event) => onChange({ ...object, capacity: Number(event.target.value) })} /></label>
+          <label>Chair count<input type="number" min={0} max={16} value={object.chairCount ?? 0} onChange={(event) => onChange({ ...object, chairCount: Number(event.target.value) })} /></label>
           <label>Chair arrangement<select value={object.chairArrangement ?? 'none'} onChange={(event) => onChange({ ...object, chairArrangement: event.target.value as VenueObject['chairArrangement'] })}>
             <option value="around">Around table</option><option value="paired">Paired sides</option><option value="none">No chairs</option>
           </select></label>

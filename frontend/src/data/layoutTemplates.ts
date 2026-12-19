@@ -20,30 +20,55 @@ function def(type: string) {
   return FURNITURE.find((item) => item.type === type)!
 }
 
-export function generateTemplate(id: string, width: number, height: number, guestCount: number, tableCapacity: number): VenueObject[] {
-  const centerX = width / 2
-  const stage = createVenueObject(def('stage_platform'), centerX - 150, 35)
-  const entrance = createVenueObject(def('entrance'), 15, height - 38)
-  const exit = createVenueObject(def('exit'), width - 135, height - 38)
+export function generateTemplate(
+  id: string,
+  length: number,
+  width: number,
+  guestCount: number,
+  tableCapacity: number,
+  unit: 'feet' | 'metres',
+): VenueObject[] {
+  const metresToUnit = unit === 'feet' ? 1 / 0.3048 : 1
+  const lengthMetres = unit === 'feet' ? length * 0.3048 : length
+  const widthMetres = unit === 'feet' ? width * 0.3048 : width
+  const place = (type: string, xMetres: number, yMetres: number) => {
+    const object = createVenueObject(def(type), xMetres * metresToUnit, yMetres * metresToUnit)
+    object.width *= metresToUnit
+    object.height *= metresToUnit
+    object.unit = unit
+    return object
+  }
+  const centerX = lengthMetres / 2
+  const stage = place('stage_platform', Math.max(0, centerX - 4), 1.5)
+  const entrance = place('entrance', Math.max(0, centerX - 0.75), Math.max(0, widthMetres - 0.3))
+  const exit = place('exit', Math.max(0, centerX - 0.75), 0)
   const objects: VenueObject[] = [stage, entrance, exit]
 
   if (id === 'mandap') {
-    objects.push(createVenueObject(def('mandap'), centerX - 110, height * 0.24))
+    objects.push(place('mandap', Math.max(0, centerX - 3), widthMetres * 0.28))
   } else if (id === 'garden') {
-    objects.push(createVenueObject(def('walkway'), centerX - 140, height - 140))
-    for (let i = 0; i < 5; i += 1) objects.push(createVenueObject(def('planter'), 30 + i * 90, height - 92))
+    objects.push(place('walkway', Math.max(0, centerX - 3), Math.max(0, widthMetres - 1.5)))
+    for (let i = 0; i < 5; i += 1) {
+      objects.push(place('planter', 1 + i * 1.5, Math.max(0, widthMetres - 1)))
+    }
   } else {
-    objects.push(createVenueObject(def('dance_floor'), centerX - 130, height * 0.42))
+    objects.push(place('dance_floor', Math.max(0, centerX - 3), widthMetres * 0.42))
   }
 
-  const tableCount = Math.min(24, Math.max(4, Math.ceil(guestCount / Math.max(1, tableCapacity))))
-  const cols = Math.max(2, Math.ceil(Math.sqrt(tableCount * width / height)))
-  const startX = 60
-  const startY = height * 0.72
+  const cols = Math.max(1, Math.floor(Math.max(1, lengthMetres - 3) / 4.5))
+  const rows = Math.max(1, Math.floor(Math.max(1, widthMetres - 4) / 4.5))
+  const maxTables = cols * rows
+  const tableCount = Math.min(
+    24,
+    maxTables,
+    Math.max(1, Math.ceil(guestCount / Math.max(1, tableCapacity))),
+  )
+  const startX = 1.5
+  const startY = Math.max(2, widthMetres * 0.55)
   for (let i = 0; i < tableCount; i += 1) {
     const col = i % cols
     const row = Math.floor(i / cols)
-    const table = createVenueObject(def('round_table'), startX + col * 125, startY + row * 125)
+    const table = place('round_table', startX + col * 4.5, startY + row * 4.5)
     table.capacity = tableCapacity
     table.label = `T${i + 1}`
     objects.push(table)

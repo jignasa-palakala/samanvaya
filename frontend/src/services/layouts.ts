@@ -1,9 +1,9 @@
 import { api } from './api'
-import type { VenueLayout } from '../types/venue'
+import type { GeneratedVenueLayout, VenueLayout } from '../types/venue'
 
 export const layoutsService = {
-  async generate(eventId: string, requirements: Record<string, unknown>): Promise<VenueLayout & { metadata: Record<string, unknown> }> {
-    const response = await api.post<VenueLayout & { metadata: Record<string, unknown> }>(
+  async generate(eventId: string, requirements: Record<string, unknown>): Promise<GeneratedVenueLayout> {
+    const response = await api.post<GeneratedVenueLayout>(
       `/api/events/${eventId}/venue/generate-layout`,
       requirements,
     )
@@ -22,8 +22,16 @@ export const layoutsService = {
     const response = await api.put<VenueLayout>(`/api/events/${eventId}/layout`, layout)
     return response.data
   },
-  async validate(eventId: string, layout: VenueLayout): Promise<{ warnings: Array<{ level: 'warning' | 'error'; title: string; detail: string }> }> {
-    const response = await api.post<{ warnings: Array<{ level: 'warning' | 'error'; title: string; detail: string }> }>(
+  async validate(eventId: string, layout: VenueLayout): Promise<{
+    feasible: boolean
+    estimated_capacity: number
+    warnings: Array<{ level: 'warning' | 'error'; title: string; detail: string }>
+  }> {
+    const response = await api.post<{
+      feasible: boolean
+      estimated_capacity: number
+      warnings: Array<{ level: 'warning' | 'error'; title: string; detail: string }>
+    }>(
       `/api/events/${eventId}/venue/validate`,
       layout,
     )

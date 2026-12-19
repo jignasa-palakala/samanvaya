@@ -104,11 +104,11 @@ function CanvasObject({ item, selected, snapToGrid, venueWidth, venueHeight, uni
         {isRound ? (
           <>
             <Circle x={widthPx / 2} y={heightPx / 2} radius={widthPx / 2} fill={item.fill} stroke={item.accent} strokeWidth={3} />
-            {Array.from({ length: Math.min(item.chairCount || 10, 16) }).map((_, index) => {
-              const chairCount = Math.min(item.chairCount || 10, 16)
+            {Array.from({ length: item.chairArrangement === 'none' ? 0 : Math.min(item.chairCount ?? 10, 16) }).map((_, index) => {
+              const chairCount = Math.min(item.chairCount ?? 10, 16)
               const angle = (index / chairCount) * Math.PI * 2
-              const chairRadius = 7
-              const orbitRadius = Math.max(1, Math.min(widthPx, heightPx) / 2) + 0.55 * scale
+              const chairRadius = 0.275 * scale
+              const orbitRadius = Math.max(1, Math.min(widthPx, heightPx) / 2) + chairRadius + 0.05 * scale
               return <Circle
                 key={index}
                 x={widthPx / 2 + Math.cos(angle) * orbitRadius}
@@ -135,28 +135,38 @@ function CanvasObject({ item, selected, snapToGrid, venueWidth, venueHeight, uni
             />
             {isRectTable && (
               <>
-                {Array.from({ length: Math.min(item.chairCount || 8, 16) }).map((_, index) => {
-                  const count = Math.min(item.chairCount || 8, 16)
+                {Array.from({ length: item.chairArrangement === 'none' ? 0 : Math.min(item.chairCount ?? 8, 16) }).map((_, index) => {
+                  const count = Math.min(item.chairCount ?? 8, 16)
                   const paired = item.chairArrangement === 'paired'
-                  const chairRadius = 7
+                  const chairRadius = 0.275 * scale
+                  const chairGap = 0.05 * scale
                   let x = 0
                   let y = 0
                   if (paired) {
                     const sideCount = Math.ceil(count / 2)
                     const side = index < sideCount ? 0 : 1
                     const sideIndex = index < sideCount ? index : index - sideCount
-                    x = sideCount === 1 ? widthPx / 2 : 18 + (sideIndex * (widthPx - 36) / Math.max(1, sideCount - 1))
-                    y = side === 0 ? -chairRadius - 3 : heightPx + chairRadius + 3
+                    const inset = chairRadius + chairGap
+                    x = sideCount === 1 ? widthPx / 2 : inset + (sideIndex * (widthPx - 2 * inset) / Math.max(1, sideCount - 1))
+                    y = side === 0 ? -chairRadius - chairGap : heightPx + chairRadius + chairGap
                   } else {
-                    const positions = [
-                      [widthPx / 2, -chairRadius - 3],
-                      [widthPx + chairRadius + 3, heightPx / 2],
-                      [widthPx / 2, heightPx + chairRadius + 3],
-                      [-chairRadius - 3, heightPx / 2],
-                    ]
-                    const position = positions[index % 4]
-                    x = position[0]
-                    y = position[1]
+                    const side = index % 4
+                    const sideIndex = Math.floor(index / 4)
+                    const sideCount = Math.ceil((count - side) / 4)
+                    const fraction = (sideIndex + 1) / (sideCount + 1)
+                    if (side === 0) {
+                      x = widthPx * fraction
+                      y = -chairRadius - chairGap
+                    } else if (side === 1) {
+                      x = widthPx + chairRadius + chairGap
+                      y = heightPx * fraction
+                    } else if (side === 2) {
+                      x = widthPx * (1 - fraction)
+                      y = heightPx + chairRadius + chairGap
+                    } else {
+                      x = -chairRadius - chairGap
+                      y = heightPx * (1 - fraction)
+                    }
                   }
                   return <Circle key={index} x={x} y={y} radius={chairRadius} fill="#F3EBDD" stroke={item.accent} strokeWidth={1.2} />
                 })}
