@@ -265,3 +265,91 @@ def generate_seating(guest_file, venue_file, separate=(), time_limit=60):
         guests, tables, None, separate, time_limit)
     write_plan(DATA_DIR / "seating_plan.csv", plan, seated)
     return plan, flags, summary
+
+# ---------------------------------------------------------------------------
+# In-memory entry points (used by the Seating Plan page, no CSV files needed).
+# The browser sends JSON; the solver above expects text values, so convert.
+# ---------------------------------------------------------------------------
+def _text(value):
+    return "" if value is None else str(value).strip()
+
+
+def _bool_text(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "true" if _text(value).lower() in {"true", "1", "yes", "y"} else "false"
+
+
+def normalise_guest(raw):
+    avoid = raw.get("avoid_guest_ids") or []
+    if isinstance(avoid, str):
+        avoid = split_list(avoid)
+    return {
+        "guest_id": _text(raw.get("guest_id")),
+        "name": _text(raw.get("name")),
+        "family_id": _text(raw.get("family_id")),
+        "age_group": _text(raw.get("age_group")).lower() or "adult",
+        "wheelchair": _bool_text(raw.get("wheelchair")),
+        "rsvp_status": _text(raw.get("rsvp_status")).lower() or "pending",
+        "special_requirements": _text(raw.get("special_requirements")),
+        "avoid_guest_ids": ";".join(_text(a) for a in avoid if _text(a)),
+        "existing_table_id": _text(raw.get("existing_table_id")),
+    }
+
+
+def normalise_table(raw):
+    table_id = _text(raw.get("table_id"))
+    try:
+        capacity = int(float(raw.get("capacity")))
+    except (TypeError, ValueError):
+        raise ValueError(f"Table {table_id or '?'} has an invalid capacity")
+    if not table_id or capacity < 1:
+        raise ValueError(f"Table {table_id or '?'} needs an ID and a capacity of at least 1")
+    return {
+        "table_id": table_id,
+        "capacity": capacity,
+        "wheelchair_accessible": _bool_text(raw.get("wheelchair_accessible")),
+        "draught_zone": _bool_text(raw.get("draught_zone")),
+        "table_status": _text(raw.get("table_status")).lower() or "available",
+    }
+
+
+def _prepare(guests, tables):
+    guests = [normalise_guest(g) for g in guests]
+    tables = [normalise_table(t) for t in tables]
+    ids = [g["guest_id"] for g in guests]
+    if any(not i for i in ids) or len(set(i.upper() for i in ids)) != len(ids):
+        raise ValueError("Every guest needs a unique guest_id. Run Validate guests first.")
+    if len({t["table_id"] for t in tables}) != len(tables):
+        raise ValueError("Table IDs must be unique")
+    known = {t["table_id"] for t in tables}
+    for g in guests:
+        if g["existing_table_id"] not in known:
+            g["existing_table_id"] = ""
+    return guests, tables
+
+
+def plan_from_records(guests, tables, previous=None, time_limit=60):
+    """Seat guests (list of dicts) at tables (list of dicts).
+
+    previous is {guest_id: table_id} from an earlier plan, to keep people put.
+    Return (plan, seated guests, validation flags, summary).
+    """
+    if not guests:
+        raise ValueError("There are no guests to seat. Add guests first.")
+    if not tables:
+        raise ValueError("There are no tables to seat guests at.")
+    guests, tables = _prepare(guests, tables)
+    return create_plan(guests, tables, previous, (), time_limit)
+
+
+def check_records(guests, tables, assignments):
+    """Re-check a plan against every hard rule. Return (flags, problems)."""
+    guests, tables = _prepare(guests, tables)
+    known = {t["table_id"] for t in tables}
+    plan = {_text(a.get("guest_id")): _text(a.get("table_id")) for a in assignments}
+    unknown = sorted({t for t in plan.values() if t not in known})
+    if unknown:
+        raise ValueError("Plan uses tables that no longer exist: " + ", ".join(unknown[:5]))
+    seated, _ = attending(guests)
+    return verify_plan(plan, seated, tables)

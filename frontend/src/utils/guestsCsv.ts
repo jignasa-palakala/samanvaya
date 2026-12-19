@@ -2,7 +2,7 @@ import type { GuestRecord } from '../types/seating'
 
 // Splits CSV text into rows of cells. Keeps empty cells in their position,
 // and handles quoted cells, escaped quotes ("") and Windows/Mac line endings.
-function parseCsvRows(input: string): string[][] {
+export function parseCsvRows(input: string): string[][] {
   const text = input.replace(/^\uFEFF/, '')
   const rows: string[][] = []
   let row: string[] = []
