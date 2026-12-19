@@ -13,6 +13,7 @@ import {
   UserCheck,
   UsersRound,
 } from 'lucide-react'
+import { parseGuestsCsv } from '../utils/guestsCsv'
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Brand } from '../components/auth/Brand'
@@ -81,40 +82,6 @@ function makeEmptyDraft(existing: GuestRecord[], defaultFamilyId = ''): GuestDra
   }
 }
 
-function parseBool(raw: string | undefined): boolean {
-  if (!raw) return false
-  return ['true', '1', 'yes', 'y'].includes(raw.trim().toLowerCase())
-}
-
-function parseGuestsCsv(text: string): GuestRecord[] {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  if (lines.length < 2) return []
-  const splitRow = (line: string) =>
-    line.match(/("([^"]|"")*"|[^,]*)(?=,|$)/g)?.map((c) => c.trim().replace(/^"|"$/g, '').replace(/""/g, '')) ?? []
-  const headers = splitRow(lines[0]).map((h) => h.toLowerCase())
-  const idx = (name: string) => headers.indexOf(name)
-
-  return lines.slice(1).map((line, i) => {
-    const cols = splitRow(line)
-    const avoidRaw = cols[idx('avoid_guest_ids')] ?? ''
-    const avoidIds = avoidRaw.split(/[;|]/).map((s) => s.trim()).filter(Boolean)
-    const fam = cols[idx('family_id')] ?? ''
-    return {
-      guest_id: cols[idx('guest_id')] || `G${String(i + 1).padStart(3, '0')}`,
-      name: cols[idx('name')] || `Guest ${i + 1}`,
-      family_id: fam,
-      age_group: (cols[idx('age_group')] as GuestRecord['age_group']) || 'adult',
-      wheelchair: parseBool(cols[idx('wheelchair')]),
-      rsvp_status: (cols[idx('rsvp_status')] as GuestRecord['rsvp_status']) || 'pending',
-      preferred_group: cols[idx('preferred_group')] || fam,
-      special_requirements: cols[idx('special_requirements')] || '',
-      avoid_guest_ids: avoidIds,
-      table_preference: cols[idx('table_preference')] || '',
-      priority: (cols[idx('priority')] as GuestRecord['priority']) || 'medium',
-      existing_table_id: cols[idx('existing_table_id')] || '',
-    }
-  })
-}
 
 export function GuestManagementPage() {
   const { eventId } = useParams<{ eventId: string }>()
@@ -603,7 +570,7 @@ export function GuestManagementPage() {
                     >
                       <option value="confirmed">Confirmed</option>
                       <option value="pending">Pending</option>
-                      <option value="tentative">Tentative</option>
+                      
                       <option value="declined">Declined</option>
                     </select>
                   </label>
@@ -651,9 +618,9 @@ export function GuestManagementPage() {
                 </div>
 
                 <label style={{ display: 'grid', gap: 4 }}>
-                  <span>Dietary / special requirements</span>
+                  <span>Special requirements (tags separated by ;)</span>
                   <input
-                    placeholder="e.g. Jain meal, high chair, no draught"
+                    placeholder="e.g. Jain meal;high chair;no draught"
                     value={draft.special_requirements}
                     onChange={(e) => setDraft({ ...draft, special_requirements: e.target.value })}
                   />
@@ -727,7 +694,6 @@ export function GuestManagementPage() {
                     <option value="all">All RSVPs</option>
                     <option value="confirmed">Confirmed</option>
                     <option value="pending">Pending</option>
-                    <option value="tentative">Tentative</option>
                     <option value="declined">Declined</option>
                   </select>
                 </div>
@@ -761,7 +727,6 @@ export function GuestManagementPage() {
                           >
                             <option value="confirmed">Confirmed</option>
                             <option value="pending">Pending</option>
-                            <option value="tentative">Tentative</option>
                             <option value="declined">Declined</option>
                           </select>
                           <button type="button" className="event-bottom-back" onClick={() => handleEdit(g)}>
