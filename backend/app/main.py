@@ -11,6 +11,8 @@ except ImportError:
 
 from app.routes.auth import router as auth_router
 from app.routes.events import router as events_router
+from app.routes.layouts import router as layouts_router
+
 from app.routes import guests, rsvp, seating
 
 app = FastAPI(title="Wedding Seating API")
@@ -43,6 +45,7 @@ app.include_router(rsvp.router)
 from app.routes.seating import lambda_router as seating_lambda_router
 app.include_router(seating_lambda_router)
 
+app.include_router(layouts_router)
 
 @app.get("/")
 def home():
