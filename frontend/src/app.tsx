@@ -11,6 +11,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { EventDetailPage } from './pages/EventDetailPage'
 import { GuestManagementPage } from './pages/GuestManagementPage'
 import { VenueDesignerPage } from './pages/VenueDesignerPage'
+import { RsvpPage } from './pages/RsvpPage'
 
 function ProtectedDashboard() {
   const { user, isLoading } = useAuth()
@@ -68,6 +69,8 @@ export function App() {
       <Route path="/events/:eventId" element={<EventDetailPage />} />
       <Route path="/events/:eventId/guests" element={<GuestManagementPage />} />
       <Route path="/events/:eventId/venue-designer" element={<ProtectedVenueDesignerPage />} />
+      <Route path="/rsvp/:eventId" element={<RsvpPage />} />
+      <Route path="/rsvp/:eventId/:guestId" element={<RsvpPage />} />
       <Route path="/*" element={<PublicAuthRoutes />} />
     </Routes>
   )

@@ -17,7 +17,16 @@ import {
   Trash2,
   UsersRound,
   X,
+  Check,
+  Copy,
+  ImageDown,
+  Link2,
+  Search,
 } from 'lucide-react'
+import {
+  downloadInvitationAsPdf,
+  downloadInvitationAsPng,
+} from '../utils/invitationDownload'
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Brand } from '../components/auth/Brand'
@@ -35,6 +44,9 @@ import {
 } from '../services/seatingLambda'
 import type { WeddingEvent } from '../types/events'
 import type { GuestRecord, LambdaResponse, VenueTableRecord } from '../types/seating'
+import { TasksChecklistModal } from '../components/events/TasksChecklistModal'
+import { DEFAULT_TASKS, type TaskItem } from '../types/tasks'
+import { ReportsExportsModal } from '../components/events/ReportsExportsModal'
 
 const weekdaysShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 
@@ -229,19 +241,56 @@ function EventCalendarCard({ event, onSeeDetails }: EventCalendarCardProps) {
   )
 }
 
-const DEFAULT_CHECKLIST_ITEMS = [
-  'Confirm venue walkthrough & floor dimensions',
-  'Finalise guest list & household groupings',
-  'Send celebration invitations & collect RSVPs',
-  'Review VIP, accessibility & dining notes',
-  'Generate optimised seating layout & export brief',
-]
+const RSVP_STATUS_STYLES: Record<
+  'confirmed' | 'pending' | 'declined',
+  {
+    bg: string
+    border: string
+    text: string
+    dot: string
+    rowBg: string
+    activeBg: string
+  }
+> = {
+  confirmed: {
+    bg: '#ecfdf3',
+    border: '#bbf7d0',
+    text: '#166534',
+    dot: '#22c55e',
+    rowBg: '#f6fcf8',
+    activeBg: '#dcfce7',
+  },
+  pending: {
+    bg: '#fefce8',
+    border: '#fde68a',
+    text: '#854d0e',
+    dot: '#eab308',
+    rowBg: '#fffdf5',
+    activeBg: '#fef9c3',
+  },
+  declined: {
+    bg: '#fef2f2',
+    border: '#fecaca',
+    text: '#991b1b',
+    dot: '#ef4444',
+    rowBg: '#fff8f8',
+    activeBg: '#fee2e2',
+  },
+}
 
 export function EventDetailPage() {
+  const [inviteModalTab, setInviteModalTab] = useState<'card' | 'rsvp'>('card')
+  const [rsvpFilter, setRsvpFilter] = useState<'all' | GuestRecord['rsvp_status']>('all')
+  const [rsvpSearch, setRsvpSearch] = useState('')
+  const [copiedRsvpLink, setCopiedRsvpLink] = useState(false)
   const { eventId } = useParams<{ eventId: string }>()
   const location = useLocation()
   const navigate = useNavigate()
   const { user, signOut } = useAuth()
+  const invitationCaptureRef = useRef<HTMLElement>(null)
+  const [downloadingInvite, setDownloadingInvite] = useState<null | 'png' | 'pdf'>(null)
+  const [inviteFeedback, setInviteFeedback] = useState('')
+  const [copiedInviteText, setCopiedInviteText] = useState(false)
 
   const initialEvent = (location.state as { event?: WeddingEvent } | null)?.event ?? null
   const [event, setEvent] = useState<WeddingEvent | null>(initialEvent)
@@ -250,11 +299,13 @@ export function EventDetailPage() {
   const [headerOverHero, setHeaderOverHero] = useState(true)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [invitationExpanded, setInvitationExpanded] = useState(false)
-  const [activeToolModal, setActiveToolModal] = useState<null | 'guests' | 'venue' | 'seating' | 'tasks'>(null)
+  const [activeToolModal, setActiveToolModal] = useState<
+  null | 'guests' | 'venue' | 'seating' | 'tasks' | 'reports'
+>(null)
   const [deleting, setDeleting] = useState(false)
   const [actionError, setActionError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
-  const [checkedTasks, setCheckedTasks] = useState<Record<number, boolean>>({})
+  const [tasks, setTasks] = useState<TaskItem[]>(DEFAULT_TASKS)
 
   const [guests, setGuests] = useState<GuestRecord[]>([])
   const [tables, setTables] = useState<VenueTableRecord[]>([])
@@ -302,7 +353,19 @@ export function EventDetailPage() {
     if (!eventId) return
     try {
       const storedTasks = window.localStorage.getItem(`samanvaya:tasks:${eventId}`)
-      if (storedTasks) setCheckedTasks(JSON.parse(storedTasks) as Record<number, boolean>)
+if (storedTasks) {
+  const parsed = JSON.parse(storedTasks)
+  if (Array.isArray(parsed)) {
+    setTasks(parsed as TaskItem[])
+  } else {
+    setTasks(
+      DEFAULT_TASKS.map((t, i) => ({
+        ...t,
+        completed: Boolean((parsed as Record<number, boolean>)[i]),
+      })),
+    )
+  }
+}
       const storedGuests = window.localStorage.getItem(`samanvaya:guests:${eventId}`)
       const parsedGuests = storedGuests ? (JSON.parse(storedGuests) as GuestRecord[]) : []
       setGuests(parsedGuests)
@@ -342,19 +405,16 @@ export function EventDetailPage() {
     }
   }
 
-  function toggleTask(index: number) {
-    setCheckedTasks((prev) => {
-      const next = { ...prev, [index]: !prev[index] }
-      if (eventId) {
-        try {
-          window.localStorage.setItem(`samanvaya:tasks:${eventId}`, JSON.stringify(next))
-        } catch {
-          // Ignore storage errors
-        }
-      }
-      return next
-    })
+  function persistTasks(next: TaskItem[]) {
+  setTasks(next)
+  if (eventId) {
+    try {
+      window.localStorage.setItem(`samanvaya:tasks:${eventId}`, JSON.stringify(next))
+    } catch {
+      // Ignore storage errors
+    }
   }
+}
 
   function handleSaveGuest(e: FormEvent) {
     e.preventDefault()
@@ -454,6 +514,46 @@ export function EventDetailPage() {
       setLambdaBusy(null)
     }
   }
+  async function handleDownloadInvitation(format: 'png' | 'pdf') {
+  if (!event || !invitationCaptureRef.current) return
+  setDownloadingInvite(format)
+  setInviteFeedback('')
+  try {
+    if (format === 'png') {
+      await downloadInvitationAsPng(invitationCaptureRef.current, event.name)
+      setInviteFeedback('PNG saved to your downloads.')
+    } else {
+      await downloadInvitationAsPdf(invitationCaptureRef.current, event.name)
+      setInviteFeedback('PDF saved to your downloads.')
+    }
+  } catch {
+    setInviteFeedback('Could not generate the file. Please try again.')
+  } finally {
+    setDownloadingInvite(null)
+  }
+}
+
+async function handleCopyInvitationText() {
+  if (!event) return
+  const text = [
+    `With joy in our hearts, you're invited to ${event.name}!`,
+    `Hosted by: ${event.host_names}`,
+    `Date: ${formatLongDate(event.event_date)}`,
+    `Time: ${event.start_time.slice(0, 5)} – ${event.end_time.slice(0, 5)} (${event.timezone})`,
+    `Venue: ${event.venue_name}, ${event.venue_address}`,
+    ``,
+    `Please RSVP here: ${publicRsvpUrl}`,
+  ].join('\n')
+
+  try {
+    await navigator.clipboard.writeText(text)
+    setCopiedInviteText(true)
+    setInviteFeedback('Invitation text & RSVP link copied!')
+    setTimeout(() => setCopiedInviteText(false), 2500)
+  } catch {
+    setInviteFeedback('Could not copy text to clipboard.')
+  }
+}
 
   async function runLambdaAction(action: 'validate_guests' | 'validate_seating' | 'generate_seating') {
     if (!event) return
@@ -604,6 +704,45 @@ export function EventDetailPage() {
     ? clamp(event.venue_width / Math.max(1, event.venue_length), 0.45, 1.45)
     : 0.75
 
+  const rsvpCounts = useMemo(() => {
+  return guests.reduce(
+    (acc, g) => {
+      if (g.rsvp_status === 'confirmed' || g.rsvp_status === 'pending' || g.rsvp_status === 'declined') {
+        acc[g.rsvp_status] += 1
+      }
+      return acc
+    },
+    { confirmed: 0, pending: 0, declined: 0 },
+  )
+}, [guests])
+
+const filteredRsvpGuests = useMemo(() => {
+  const query = rsvpSearch.trim().toLowerCase()
+  return guests.filter((g) => {
+    const matchesStatus = rsvpFilter === 'all' || g.rsvp_status === rsvpFilter
+    const matchesQuery =
+      !query ||
+      g.name.toLowerCase().includes(query) ||
+      g.guest_id.toLowerCase().includes(query) ||
+      (g.family_id && g.family_id.toLowerCase().includes(query))
+    return matchesStatus && matchesQuery
+  })
+}, [guests, rsvpFilter, rsvpSearch])
+
+const publicRsvpUrl = event ? `${window.location.origin}/rsvp/${event.id}` : ''
+
+async function handleCopyRsvpLink() {
+  if (!publicRsvpUrl) return
+  try {
+    await navigator.clipboard.writeText(publicRsvpUrl)
+    setCopiedRsvpLink(true)
+    setInviteFeedback('Public RSVP link copied!')
+    setTimeout(() => setCopiedRsvpLink(false), 2500)
+  } catch {
+    setInviteFeedback('Could not copy the RSVP link.')
+  }
+}
+
   const workspaceFeatures = event
     ? [
         {
@@ -641,34 +780,41 @@ export function EventDetailPage() {
           icon: <Sparkles size={20} />,
           actionLabel: 'View seating plan',
           onAction: () => { setLambdaResult(null); setActiveToolModal('seating') },
+      },
+      {
+        priority: '05',
+        title: 'Invitations and RSVP',
+        subtitle: 'Preview, download (PNG/PDF) & track guest responses',
+        meta:
+          guests.length > 0
+            ? `${rsvpCounts.confirmed} confirmed · ${rsvpCounts.pending} pending`
+            : 'Ready to view, download & share',
+        icon: <MailOpen size={20} />,
+        actionLabel: 'Open & manage RSVP',
+        onAction: () => {
+          setInviteModalTab('card')
+          setInvitationExpanded(true)
         },
+      },
+      // In workspaceFeatures for priority '06':
+{
+  priority: '06',
+  title: 'Tasks and checklist',
+  subtitle: 'Milestones leading to your celebration',
+  meta: `${tasks.filter((t) => t.completed).length} of ${tasks.length} completed`,
+  icon: <ClipboardList size={20} />,
+  actionLabel: 'Open checklist',
+  onAction: () => setActiveToolModal('tasks'),
+},
         {
-          priority: '05',
-          title: 'Invitations and RSVP',
-          subtitle: 'Your crafted invitation & guest response hub',
-          meta: `Ready to view & share`,
-          icon: <MailOpen size={20} />,
-          actionLabel: 'Open invitation',
-          onAction: () => setInvitationExpanded(true),
-        },
-        {
-          priority: '06',
-          title: 'Tasks and checklist',
-          subtitle: 'Milestones leading to your celebration',
-          meta: `${Object.values(checkedTasks).filter(Boolean).length} of ${DEFAULT_CHECKLIST_ITEMS.length} completed`,
-          icon: <ClipboardList size={20} />,
-          actionLabel: 'Open checklist',
-          onAction: () => setActiveToolModal('tasks'),
-        },
-        {
-          priority: '07',
-          title: 'Reports and exports',
-          subtitle: 'Downloadable celebration brief & print view',
-          meta: 'Export event summary now',
-          icon: <FileText size={20} />,
-          actionLabel: 'Download brief',
-          onAction: () => downloadEventBrief(event),
-        },
+  priority: '07',
+  title: 'Reports and exports',
+  subtitle: 'PDF brief, CSV spreadsheets & print view',
+  meta: 'Ready to export',
+  icon: <FileText size={20} />,
+  actionLabel: 'Open exports',
+  onAction: () => setActiveToolModal('reports'),
+},
       ]
     : []
 
@@ -1016,27 +1162,344 @@ export function EventDetailPage() {
       </footer>
 
       {invitationExpanded && event && (
-        <div
-          className="invitation-lightbox-backdrop"
-          onMouseDown={(mouseEvent) => {
-            if (mouseEvent.target === mouseEvent.currentTarget) setInvitationExpanded(false)
-          }}
+  <div
+    className="invitation-lightbox-backdrop"
+    onMouseDown={(mouseEvent) => {
+      if (mouseEvent.target === mouseEvent.currentTarget) setInvitationExpanded(false)
+    }}
+  >
+    <div
+  className="invitation-lightbox-dialog"
+  role="dialog"
+  aria-modal="true"
+  aria-label="Invitations and RSVP hub"
+  style={{
+    width: '92vw',
+    maxWidth: inviteModalTab === 'rsvp' ? '680px' : '580px',
+    margin: '0 auto',
+  }}
+>
+      <button
+        type="button"
+        className="invitation-lightbox-close"
+        onClick={() => setInvitationExpanded(false)}
+        aria-label="Close invitation hub"
+      >
+        <X size={19} />
+      </button>
+
+      {/* Tab Switcher */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'center',
+          gap: '8px',
+          marginBottom: '14px',
+        }}
+      >
+        <button
+          type="button"
+          className={inviteModalTab === 'card' ? 'event-edit-button' : 'event-bottom-back'}
+          onClick={() => setInviteModalTab('card')}
         >
-          <div className="invitation-lightbox-dialog" role="dialog" aria-modal="true" aria-label="Expanded invitation card">
+          Invitation Card
+        </button>
+        <button
+          type="button"
+          className={inviteModalTab === 'rsvp' ? 'event-edit-button' : 'event-bottom-back'}
+          onClick={() => setInviteModalTab('rsvp')}
+        >
+          RSVP Tracker ({rsvpCounts.confirmed}/{guests.length})
+        </button>
+      </div>
+
+      {inviteModalTab === 'card' ? (
+        <>
+          <InvitationCard
+            ref={invitationCaptureRef}
+            data={event}
+            className="invitation-expanded-card"
+          />
+
+          <div
+            className="invitation-lightbox-actions"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '10px',
+              marginTop: '14px',
+            }}
+          >
             <button
               type="button"
-              className="invitation-lightbox-close"
-              onClick={() => setInvitationExpanded(false)}
-              aria-label="Close invitation"
+              className="event-edit-button"
+              disabled={downloadingInvite !== null}
+              onClick={() => void handleDownloadInvitation('png')}
             >
-              <X size={19} />
+              <ImageDown size={15} />
+              {downloadingInvite === 'png' ? 'Preparing PNG…' : 'Download PNG'}
             </button>
-            <InvitationCard data={event} className="invitation-expanded-card" />
+            <button
+              type="button"
+              className="event-bottom-back"
+              disabled={downloadingInvite !== null}
+              onClick={() => void handleDownloadInvitation('pdf')}
+            >
+              <FileText size={15} />
+              {downloadingInvite === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}
+            </button>
+            <button
+              type="button"
+              className="event-bottom-back"
+              onClick={() => void handleCopyInvitationText()}
+            >
+              {copiedInviteText ? <Check size={15} /> : <Copy size={15} />}
+              {copiedInviteText ? 'Copied!' : 'Copy invite + link'}
+            </button>
           </div>
-        </div>
+        </>
+      ) : (
+        <div
+  className="workspace-modal-box"
+  style={{
+    background: '#fcf8f2',
+    borderRadius: '16px',
+    padding: '20px',
+    maxHeight: '72vh',
+    overflowY: 'auto',
+    boxShadow: '0 18px 40px rgba(45, 34, 22, 0.16)',
+  }}
+>
+  {/* Public RSVP Link Bar */}
+  <div
+    style={{
+      display: 'flex',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '8px',
+      padding: '10px 14px',
+      borderRadius: '12px',
+      background: '#f3ece0',
+      border: '1px solid #e4d8c5',
+      marginBottom: '14px',
+    }}
+  >
+    <span style={{ fontSize: '0.82rem', color: '#5b4830', wordBreak: 'break-all' }}>
+      <Link2 size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+      {publicRsvpUrl}
+    </span>
+    <button
+      type="button"
+      className="event-edit-button"
+      onClick={() => void handleCopyRsvpLink()}
+    >
+      {copiedRsvpLink ? <Check size={14} /> : <Copy size={14} />}
+      {copiedRsvpLink ? 'Copied' : 'Copy link'}
+    </button>
+  </div>
+
+  {/* Color-coded Summary Pills (Only 3 statuses) */}
+  <div
+    style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+      gap: '10px',
+      marginBottom: '14px',
+    }}
+  >
+    {(['confirmed', 'pending', 'declined'] as const).map((status) => {
+      const style = RSVP_STATUS_STYLES[status]
+      const isSelected = rsvpFilter === status
+      return (
+        <button
+          key={status}
+          type="button"
+          onClick={() => setRsvpFilter(isSelected ? 'all' : status)}
+          style={{
+            padding: '10px 12px',
+            borderRadius: '12px',
+            border: isSelected ? `1.5px solid ${style.dot}` : `1px solid ${style.border}`,
+            background: isSelected ? style.activeBg : style.bg,
+            textAlign: 'center',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          <div style={{ fontSize: '1.25rem', fontWeight: 700, color: style.text }}>
+            {rsvpCounts[status]}
+          </div>
+          <div
+            style={{
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              textTransform: 'capitalize',
+              color: style.text,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              marginTop: '2px',
+            }}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                background: style.dot,
+                display: 'inline-block',
+              }}
+            />
+            {status}
+          </div>
+        </button>
+      )
+    })}
+  </div>
+
+  {/* Search & Filter */}
+  <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+    <div style={{ position: 'relative', flex: 1 }}>
+      <Search
+        size={14}
+        style={{
+          position: 'absolute',
+          left: 11,
+          top: '50%',
+          transform: 'translateY(-50%)',
+          color: '#8c6d46',
+        }}
+      />
+      <input
+        type="search"
+        placeholder="Search guest name, ID or family…"
+        value={rsvpSearch}
+        onChange={(e) => setRsvpSearch(e.target.value)}
+        style={{
+          width: '100%',
+          padding: '8px 10px 8px 32px',
+          borderRadius: '9px',
+          border: '1px solid #d7cab8',
+          background: '#fff',
+          fontSize: '0.88rem',
+        }}
+      />
+    </div>
+    <select
+      value={rsvpFilter}
+      onChange={(e) => setRsvpFilter(e.target.value as 'all' | 'confirmed' | 'pending' | 'declined')}
+      style={{
+        padding: '8px 12px',
+        borderRadius: '9px',
+        border: '1px solid #d7cab8',
+        background: '#fff',
+        fontSize: '0.86rem',
+        color: '#3b2f22',
+      }}
+    >
+      <option value="all">All ({guests.length})</option>
+      <option value="confirmed">Confirmed ({rsvpCounts.confirmed})</option>
+      <option value="pending">Pending ({rsvpCounts.pending})</option>
+      <option value="declined">Declined ({rsvpCounts.declined})</option>
+    </select>
+  </div>
+
+  {/* Guest List */}
+  {filteredRsvpGuests.length === 0 ? (
+    <p style={{ textAlign: 'center', color: '#7b6851', fontSize: '0.9rem', padding: '18px 0' }}>
+      {guests.length === 0
+        ? 'No guests added yet. Add guests in 02 Guest management to track RSVPs.'
+        : 'No guests match your filter.'}
+    </p>
+  ) : (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      {filteredRsvpGuests.map((g) => {
+        const statusKey = (
+          g.rsvp_status === 'confirmed' || g.rsvp_status === 'declined'
+            ? g.rsvp_status
+            : 'pending'
+        ) as 'confirmed' | 'pending' | 'declined'
+        const s = RSVP_STATUS_STYLES[statusKey]
+
+        return (
+          <div
+            key={g.guest_id}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              padding: '10px 12px',
+              borderRadius: '10px',
+              background: s.rowBg,
+              border: `1px solid ${s.border}`,
+              borderLeft: `4px solid ${s.dot}`,
+              transition: 'background 0.15s ease',
+            }}
+          >
+            <div>
+              <strong style={{ color: '#3b2f22', fontSize: '0.92rem' }}>{g.name}</strong>
+              <div style={{ fontSize: '0.75rem', color: '#7b6851', marginTop: '1px' }}>
+                {g.guest_id} {g.family_id ? `· Family ${g.family_id}` : ''}
+              </div>
+            </div>
+
+            <select
+              disabled={lambdaBusy === `rsvp-${g.guest_id}`}
+              value={statusKey}
+              onChange={(e) =>
+                void handleRsvpChange(
+                  g.guest_id,
+                  e.target.value as GuestRecord['rsvp_status'],
+                )
+              }
+              style={{
+                padding: '6px 10px',
+                borderRadius: '999px',
+                border: `1px solid ${s.border}`,
+                background: s.bg,
+                color: s.text,
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                textTransform: 'capitalize',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="confirmed">Confirmed</option>
+              <option value="pending">Pending</option>
+              <option value="declined">Declined</option>
+            </select>
+          </div>
+        )
+      })}
+    </div>
+  )}
+</div>
       )}
 
-      {activeToolModal && event && (
+      {inviteFeedback && (
+        <p
+          role="status"
+          style={{
+            textAlign: 'center',
+            marginTop: '10px',
+            fontSize: '0.85rem',
+            color: '#6f5a3e',
+            background: 'rgba(252, 248, 242, 0.94)',
+            padding: '4px 12px',
+            borderRadius: '999px',
+          }}
+        >
+          {inviteFeedback}
+        </p>
+      )}
+    </div>
+  </div>
+)}
+
+      {activeToolModal && activeToolModal !== 'tasks'&& activeToolModal !== 'reports' && event && (
         <div
           className="event-dialog-backdrop"
           onMouseDown={(mouseEvent) => {
@@ -1071,7 +1534,6 @@ export function EventDetailPage() {
                     <select value={guestForm.rsvp_status} onChange={(e) => setGuestForm({ ...guestForm, rsvp_status: e.target.value as GuestRecord['rsvp_status'] })}>
                       <option value="confirmed">confirmed</option>
                       <option value="pending">pending</option>
-                      <option value="tentative">tentative</option>
                       <option value="declined">declined</option>
                     </select>
                     <select value={guestForm.priority} onChange={(e) => setGuestForm({ ...guestForm, priority: e.target.value as GuestRecord['priority'] })}>
@@ -1113,7 +1575,6 @@ export function EventDetailPage() {
                           >
                             <option value="confirmed">confirmed</option>
                             <option value="pending">pending</option>
-                            <option value="tentative">tentative</option>
                             <option value="declined">declined</option>
                           </select>
                           <button type="button" onClick={() => handleEditGuest(g)}>Edit</button>
@@ -1233,41 +1694,44 @@ export function EventDetailPage() {
                 )}
               </>
             )}
-
-            {activeToolModal === 'tasks' && (
-              <>
-                <span className="form-kicker">06 · TASKS AND CHECKLIST</span>
-                <h2 id="tool-modal-title">Celebration milestones</h2>
-                <p className="workspace-modal-copy">
-                  Keep track of key steps for {event.name} ({getDaysCountdown(event.event_date)}).
-                </p>
-                <ul className="workspace-checklist">
-                  {DEFAULT_CHECKLIST_ITEMS.map((item, index) => {
-                    const checked = Boolean(checkedTasks[index])
-                    return (
-                      <li key={item}>
-                        <button
-                          type="button"
-                          className={`workspace-check-item${checked ? ' is-checked' : ''}`}
-                          onClick={() => toggleTask(index)}
-                        >
-                          <CheckCircle2 size={17} />
-                          <span>{item}</span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-                <div className="workspace-modal-actions">
-                  <button type="button" className="event-edit-button" onClick={() => downloadEventBrief(event)}>
-                    <Download size={14} /> Export celebration brief
-                  </button>
-                </div>
-              </>
-            )}
           </section>
         </div>
       )}
+
+      {activeToolModal === 'tasks' && event && (
+        <TasksChecklistModal
+          eventName={event.name}
+          countdownLabel={getDaysCountdown(event.event_date)}
+          tasks={tasks}
+          onChangeTasks={persistTasks}
+          onExportBrief={() => downloadEventBrief(event)}
+          onClose={() => setActiveToolModal(null)}
+          hints={{
+            'task-guests': guests.length > 0 ? `${guests.length} guests added` : undefined,
+            'task-rsvp':
+              guests.length > 0
+                ? `${rsvpCounts.confirmed} confirmed · ${rsvpCounts.pending} pending`
+                : undefined,
+            'task-seating':
+              assignments && assignments.length > 0
+                ? `${assignments.length} assigned`
+                : undefined,
+          }}
+        />
+      )}
+      {activeToolModal === 'reports' && event && (
+  <ReportsExportsModal
+    payload={{
+      event,
+      guests,
+      tables,
+      assignments: assignments ?? [],
+      tasks,
+      rsvpCounts,
+    }}
+    onClose={() => setActiveToolModal(null)}
+  />
+)}
 
       {wizardOpen && event && (
         <EventWizard
