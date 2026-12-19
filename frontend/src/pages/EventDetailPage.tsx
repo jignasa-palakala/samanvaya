@@ -979,13 +979,23 @@ async function handleCopyRsvpLink() {
                 <p>Every detail you entered for {event.name}, thoughtfully arranged.</p>
               </header>
 
-              <article className="detail-chapter detail-chapter--story" data-reveal data-stagger="0.04">
+              <article
+                className="detail-chapter detail-chapter--story"
+                data-reveal
+                data-stagger="0.04"
+                style={{
+                  backgroundImage: `linear-gradient(110deg, rgba(255, 249, 235, 0.9), rgba(255, 253, 249, 0.78)), url("${eventCover(event.event_type)}")`,
+                }}
+              >
                 <div className="detail-chapter-label">
                   <span>CHAPTER I</span>
                   <h3>The Celebration & Schedule</h3>
                 </div>
                 <div className="detail-chapter-grid">
                   <div className="detail-note-card">
+                    <span className="detail-note-sticker" aria-hidden="true">
+                      <Sparkles size={17} />
+                    </span>
                     <span className="detail-mini-kicker">HOSTS & STORY</span>
                     <h4>{event.host_names}</h4>
                     <p>{event.description || 'A warm gathering crafted with care for everyone you love.'}</p>
@@ -1012,6 +1022,25 @@ async function handleCopyRsvpLink() {
               </article>
 
               <article className="detail-chapter detail-chapter--venue" data-reveal data-stagger="0.06">
+                <aside className="venue-blueprint-side-stickers" aria-hidden="true">
+                  <span className="venue-blueprint-swoop venue-blueprint-swoop--left">
+                    <img
+                      src="https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=320&q=85"
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <span>LOVE & JOY</span>
+                  </span>
+                  <span className="venue-blueprint-swoop venue-blueprint-swoop--right">
+                    <svg viewBox="0 0 88 88" fill="none">
+                      <path d="M44 13C48 25 52 29 65 32C52 35 48 39 44 52C40 39 36 35 23 32C36 29 40 25 44 13Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                      <path d="M64 49C66 55 68 57 75 59C68 61 66 63 64 70C62 63 60 61 53 59C60 57 62 55 64 49Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                      <path d="M18 57C22 66 31 71 41 70" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeDasharray="3 4" />
+                    </svg>
+                    <span>MADE OF<br />MEMORIES</span>
+                  </span>
+                </aside>
                 <div className="detail-chapter-label">
                   <span>CHAPTER II</span>
                   <h3>Venue & Space Proportions</h3>
@@ -1036,14 +1065,35 @@ async function handleCopyRsvpLink() {
                     </div>
                   </div>
                   <div className="venue-blueprint-card">
-                    <span className="detail-mini-kicker">SCALED FLOOR FOOTPRINT</span>
-                    <div className="venue-blueprint-canvas">
+                    <div className="venue-blueprint-card-header">
+                      <div>
+                        <span className="detail-mini-kicker">SCALED FLOOR FOOTPRINT</span>
+                        <strong className="venue-blueprint-title">A little map of your place</strong>
+                      </div>
+                      <span className="venue-blueprint-sticker" aria-hidden="true">
+                        <Sparkles size={12} /> YOUR PLACE
+                      </span>
+                    </div>
+                    <div className="venue-blueprint-showcase">
+                      <div className="venue-blueprint-canvas">
+                        <span className="venue-blueprint-doodle" aria-hidden="true">✳</span>
+                        <div
+                          className="venue-blueprint-rect"
+                          style={{ aspectRatio: `${1} / ${floorRatio}` }}
+                        >
+                          <span>{event.venue_length} {event.venue_unit}</span>
+                          <small>{event.venue_width} {event.venue_unit}</small>
+                        </div>
+                      </div>
                       <div
-                        className="venue-blueprint-rect"
-                        style={{ aspectRatio: `${1} / ${floorRatio}` }}
+                        className="venue-photo-sticker"
+                        style={{
+                          backgroundImage: `linear-gradient(180deg, rgba(35, 25, 16, 0.02) 28%, rgba(35, 25, 16, 0.72) 100%), url("${eventCover(event.event_type)}")`,
+                        }}
+                        aria-hidden="true"
                       >
-                        <span>{event.venue_length} {event.venue_unit}</span>
-                        <small>{event.venue_width} {event.venue_unit}</small>
+                        <span className="venue-photo-caption">THE SETTING</span>
+                        <strong>{event.venue_setting}</strong>
                       </div>
                     </div>
                     <div className="venue-capacity-meter">
