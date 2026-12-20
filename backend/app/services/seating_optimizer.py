@@ -11,6 +11,11 @@ from app.services.validator import DATA_DIR, check_files
 # Soft rule weights: higher matters more.
 FAMILY_SPLIT_COST = 10  # per extra table a family is spread over
 MOVE_COST = 5           # per guest moved off existing_table_id
+# Relaxed mode: a need that cannot be met becomes a penalty instead of an
+# error. These are far larger than the costs above, so needs are met whenever
+# a plan exists that meets them.
+WHEELCHAIR_COST = 1000  # wheelchair guest at a non-accessible table
+DRAUGHT_COST = 200      # senior/grandparent guest in a draught zone
 
 
 def read_csv(path):
@@ -31,6 +36,15 @@ def is_grandparent(guest):
     # There is no grandparent column, so every senior is treated as one.
     tags = {t.lower() for t in split_list(guest["special_requirements"])}
     return "grandparent" in tags or guest["age_group"].lower() == "senior"
+
+
+def needs_met(guest, table):
+    """True if the table meets the guest's access and comfort needs."""
+    if is_true(guest["wheelchair"]) and not is_true(table["wheelchair_accessible"]):
+        return False
+    if is_grandparent(guest) and is_true(table["draught_zone"]):
+        return False
+    return True
 
 
 def allowed(guest, table):
@@ -98,8 +112,14 @@ def improve(model, x, families, plan, penalty, bound, table_ids, deadline):
     return plan, penalty
 
 
-def solve(guests, tables, extra_pairs=(), time_limit=60):
-    """Return (plan {guest_id: table_id}, summary). Raise ValueError if none."""
+def solve(guests, tables, extra_pairs=(), time_limit=60, strict=False):
+    """Return (plan {guest_id: table_id}, summary). Raise ValueError if none.
+
+    strict=True treats wheelchair and draught needs as hard rules.
+    strict=False (default) treats them as very heavy penalties, so a plan is
+    still produced when no table can meet a need, and the unmet needs are
+    listed in summary["unmet_needs"].
+    """
     tables = [t for t in tables if t["table_status"].lower() == "available"]
     capacity = {t["table_id"]: int(t["capacity"]) for t in tables}
     if len(guests) > sum(capacity.values()):
@@ -112,9 +132,10 @@ def solve(guests, tables, extra_pairs=(), time_limit=60):
         gid = g["guest_id"]
         options = []
         for t in tables:
-            if allowed(g, t):
-                x[gid, t["table_id"]] = model.new_bool_var(f"x_{gid}_{t['table_id']}")
-                options.append(x[gid, t["table_id"]])
+            if strict and not allowed(g, t):
+                continue
+            x[gid, t["table_id"]] = model.new_bool_var(f"x_{gid}_{t['table_id']}")
+            options.append(x[gid, t["table_id"]])
         if not options:
             raise ValueError(f"No suitable table for guest {gid}")
         model.add_exactly_one(options)
@@ -129,6 +150,15 @@ def solve(guests, tables, extra_pairs=(), time_limit=60):
                 model.add_at_most_one([x[a, tid], x[b, tid]])
 
     costs = []
+    if not strict:
+        for g in guests:
+            wheelchair, grandparent = is_true(g["wheelchair"]), is_grandparent(g)
+            for t in tables:
+                var = x[g["guest_id"], t["table_id"]]
+                if wheelchair and not is_true(t["wheelchair_accessible"]):
+                    costs.append(WHEELCHAIR_COST * var)
+                if grandparent and is_true(t["draught_zone"]):
+                    costs.append(DRAUGHT_COST * var)
     families = defaultdict(list)
     for g in guests:
         if g.get("family_id"):
@@ -177,6 +207,17 @@ def solve(guests, tables, extra_pairs=(), time_limit=60):
     bound = int(solver.best_objective_bound)
     plan, penalty = improve(model, x, families, plan, penalty, bound,
                             list(capacity), started + time_limit)
+    by_table = {t["table_id"]: t for t in tables}
+    unmet = [
+        {"guest_id": g["guest_id"], "table_id": plan[g["guest_id"]],
+         "needs": [n for n, bad in (
+             ("wheelchair-accessible table",
+              is_true(g["wheelchair"]) and not is_true(by_table[plan[g["guest_id"]]]["wheelchair_accessible"])),
+             ("table outside the draught zone",
+              is_grandparent(g) and is_true(by_table[plan[g["guest_id"]]]["draught_zone"]))) if bad]}
+        for g in guests
+        if not needs_met(g, by_table[plan[g["guest_id"]]])
+    ]
     spread = defaultdict(set)
     for fid, members in families.items():
         spread[fid] = {plan[m] for m in members}
@@ -187,6 +228,7 @@ def solve(guests, tables, extra_pairs=(), time_limit=60):
         "best_bound": bound,
         "split_families": sum(
             len(spread[f]) > -(-len(m) // biggest) for f, m in families.items()),
+        "unmet_needs": unmet,
         "moved_guests": sum(
             bool(g.get("existing_table_id"))
             and g["existing_table_id"] != plan[g["guest_id"]] for g in guests),
@@ -241,7 +283,7 @@ def verify_plan(plan, guests, tables, extra_pairs=()):
             [m for v in problems.values() for m in v])
 
 
-def create_plan(guests, tables, previous=None, separate=(), time_limit=60):
+def create_plan(guests, tables, previous=None, separate=(), time_limit=60, strict=False):
     """Seat attending guests. previous is {guest_id: table_id} from the last plan.
 
     Return (plan, seated guests, validation flags, summary).
@@ -250,19 +292,27 @@ def create_plan(guests, tables, previous=None, separate=(), time_limit=60):
     if previous:
         for g in seated:
             g["existing_table_id"] = previous.get(g["guest_id"], "")
-    plan, summary = solve(seated, tables, separate, time_limit)
+    plan, summary = solve(seated, tables, separate, time_limit, strict)
     flags, problems = verify_plan(plan, seated, tables, separate)
-    if problems:
+    if not (flags["capacity"] and flags["separation"]):
         raise ValueError("Plan failed verification: " + "; ".join(problems))
+    if strict and problems:
+        raise ValueError("Plan failed verification: " + "; ".join(problems))
+    # Relaxed mode: unmet access/comfort needs are warnings, not failures.
+    summary["warnings"] = [
+        f"Guest {u['guest_id']} could not be given a "
+        f"{' and a '.join(u['needs'])}; seated at {u['table_id']}. "
+        "Mark an accessible table or free up a reserved one."
+        for u in summary["unmet_needs"]]
     return plan, seated, flags, summary
 
 
-def generate_seating(guest_file, venue_file, separate=(), time_limit=60):
+def generate_seating(guest_file, venue_file, separate=(), time_limit=60, strict=False):
     """Validate the files, build a fresh plan and save it as seating_plan.csv."""
     guest_path, venue_path = check_files(guest_file, venue_file)
     guests, tables = read_csv(guest_path), read_csv(venue_path)
     plan, seated, flags, summary = create_plan(
-        guests, tables, None, separate, time_limit)
+        guests, tables, None, separate, time_limit, strict)
     write_plan(DATA_DIR / "seating_plan.csv", plan, seated)
     return plan, flags, summary
 
@@ -329,7 +379,7 @@ def _prepare(guests, tables):
     return guests, tables
 
 
-def plan_from_records(guests, tables, previous=None, time_limit=60):
+def plan_from_records(guests, tables, previous=None, time_limit=60, strict=False):
     """Seat guests (list of dicts) at tables (list of dicts).
 
     previous is {guest_id: table_id} from an earlier plan, to keep people put.
@@ -340,7 +390,7 @@ def plan_from_records(guests, tables, previous=None, time_limit=60):
     if not tables:
         raise ValueError("There are no tables to seat guests at.")
     guests, tables = _prepare(guests, tables)
-    return create_plan(guests, tables, previous, (), time_limit)
+    return create_plan(guests, tables, previous, (), time_limit, strict)
 
 
 def check_records(guests, tables, assignments):

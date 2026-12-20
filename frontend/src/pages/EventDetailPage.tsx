@@ -46,6 +46,8 @@ import type { GuestRecord, LambdaResponse, VenueTableRecord } from '../types/sea
 import { TasksChecklistModal } from '../components/events/TasksChecklistModal'
 import { DEFAULT_TASKS, type TaskItem } from '../types/tasks'
 import { ReportsExportsModal } from '../components/events/ReportsExportsModal'
+import { layoutsService } from '../services/layouts'
+import type { VenueObject } from '../types/venue'
 
 const weekdaysShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 
@@ -450,35 +452,93 @@ export function EventDetailPage() {
     void fetchEvent()
   }, [fetchEvent])
 
-  useEffect(() => {
+ useEffect(() => {
     if (!eventId) return
     try {
       const storedTasks = window.localStorage.getItem(`samanvaya:tasks:${eventId}`)
-if (storedTasks) {
-  const parsed = JSON.parse(storedTasks)
-  if (Array.isArray(parsed)) {
-    setTasks(parsed as TaskItem[])
-  } else {
-    setTasks(
-      DEFAULT_TASKS.map((t, i) => ({
-        ...t,
-        completed: Boolean((parsed as Record<number, boolean>)[i]),
-      })),
-    )
-  }
-}
+      if (storedTasks) {
+        const parsed = JSON.parse(storedTasks)
+        if (Array.isArray(parsed)) {
+          setTasks(parsed as TaskItem[])
+        } else {
+          setTasks(
+            DEFAULT_TASKS.map((t, i) => ({
+              ...t,
+              completed: Boolean((parsed as Record<number, boolean>)[i]),
+            })),
+          )
+        }
+      }
+
       const storedGuests = window.localStorage.getItem(`samanvaya:guests:${eventId}`)
       const parsedGuests = storedGuests ? (JSON.parse(storedGuests) as GuestRecord[]) : []
       setGuests(parsedGuests)
       setGuestForm({ ...EMPTY_GUEST_FORM, guest_id: `G${String(parsedGuests.length + 1).padStart(3, '0')}` })
+
+      // 1. Load saved seating assignments from SeatingPlanPage
+      const storedPlan = window.localStorage.getItem(`samanvaya:seating:${eventId}`)
+      if (storedPlan) {
+        const parsedPlan = JSON.parse(storedPlan) as { assignments?: LambdaResponse['assignments'] }
+        if (Array.isArray(parsedPlan.assignments)) {
+          setAssignments(parsedPlan.assignments)
+        }
+      }
+
+      // 2. Load tables from localStorage (venue.csv), or fall back to Venue Designer layout
       const storedTables = window.localStorage.getItem(`samanvaya:tables:${eventId}`)
       const parsedTables = storedTables ? (JSON.parse(storedTables) as VenueTableRecord[]) : []
-      setTables(parsedTables)
-      setTableForm({
-        ...EMPTY_TABLE_FORM,
-        table_id: `T${String(parsedTables.length + 1).padStart(2, '0')}`,
-        table_name: `Table ${parsedTables.length + 1}`,
-      })
+      if (parsedTables.length > 0) {
+        setTables(parsedTables)
+        setTableForm({
+          ...EMPTY_TABLE_FORM,
+          table_id: `T${String(parsedTables.length + 1).padStart(2, '0')}`,
+          table_name: `Table ${parsedTables.length + 1}`,
+        })
+      } else {
+        void layoutsService
+          .get(eventId)
+          .then((savedLayout) => {
+            if (!savedLayout?.objects?.length) return
+            const isDiningTable = (o: VenueObject) =>
+              o.category === 'Dining' &&
+              (o.type.startsWith('round_table') || o.type.startsWith('rect_table') || o.type === 'banquet_table')
+
+            const extracted: VenueTableRecord[] = savedLayout.objects
+              .filter(isDiningTable)
+              .map((obj, index) => ({
+                table_id: obj.id,
+                table_name: `T${String(index + 1).padStart(2, '0')}`,
+                capacity: Math.max(
+                  1,
+                  Math.round(
+                    obj.chairCount ??
+                      (obj as VenueObject & { chair_count?: number }).chair_count ??
+                      obj.capacity ??
+                      8,
+                  ),
+                ),
+                zone: 'main',
+                x_coordinate: Math.round(obj.x),
+                y_coordinate: Math.round(obj.y),
+                wheelchair_accessible: obj.accessibility !== false,
+                draught_zone: false,
+                near_stage: false,
+                table_status: 'available',
+              }))
+
+            if (extracted.length > 0) {
+              setTables(extracted)
+              setTableForm({
+                ...EMPTY_TABLE_FORM,
+                table_id: `T${String(extracted.length + 1).padStart(2, '0')}`,
+                table_name: `Table ${extracted.length + 1}`,
+              })
+            }
+          })
+          .catch(() => {
+            // Ignore layout fetch errors here
+          })
+      }
     } catch {
       // Ignore storage errors
     }
