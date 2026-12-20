@@ -1,3 +1,4 @@
+import os
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -11,6 +12,8 @@ router = APIRouter()
 lambda_router = APIRouter()
 
 MAX_MESSAGES = 50  # keep the response readable when there are many problems
+# Must stay below the Lambda timeout (120 s) after solver overhead.
+MAX_TIME_LIMIT = float(os.getenv("SEATING_MAX_TIME_LIMIT", "100"))
 
 
 @router.post("/generate-seating", response_model=SeatingResponse)
@@ -81,7 +84,7 @@ def _update_rsvp(payload: SeatingLambdaRequest) -> dict:
 
 
 def _generate_seating(payload: SeatingLambdaRequest) -> dict:
-    limit = min(max(payload.time_limit_seconds or DEFAULT_TIME_LIMIT, 1), 300)
+    limit = min(max(payload.time_limit_seconds or DEFAULT_TIME_LIMIT, 1), MAX_TIME_LIMIT)
     previous = {str(a.get("guest_id")): str(a.get("table_id"))
                 for a in payload.assignments or []
                 if a.get("guest_id") and a.get("table_id")} or None
@@ -92,10 +95,15 @@ def _generate_seating(payload: SeatingLambdaRequest) -> dict:
         return {"ok": False, "action": payload.action,
                 "message": "Could not create a seating plan.", "errors": [str(error)]}
     declined = len(payload.guests or []) - len(seated)
+    warnings = summary.get("warnings", [])
+    message = f"Seated {len(seated)} guests at {len(set(plan.values()))} tables."
+    if warnings:
+        message += f" {len(warnings)} guest(s) could not get the table they need; see warnings."
     return {
         "ok": True,
         "action": payload.action,
-        "message": f"Seated {len(seated)} guests at {len(set(plan.values()))} tables.",
+        "message": message,
+        "warnings": _limit(warnings),
         "assignments": [{"guest_id": g, "table_id": t} for g, t in sorted(plan.items())],
         "validation": flags,
         "summary": {**summary, "declined_guests": declined},

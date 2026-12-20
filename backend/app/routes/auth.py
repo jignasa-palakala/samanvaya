@@ -183,7 +183,9 @@ def google_login(response: Response) -> GoogleAuthorizationResponse:
         max_age=600,
         httponly=True,
         secure=not is_debug(),
-        samesite="lax",
+        # The frontend and API are on different sites in production, and a Lax
+        # cookie set from a cross-site fetch response is rejected by browsers.
+        samesite="lax" if is_debug() else "none",
         path="/api/auth/google/callback",
     )
     return GoogleAuthorizationResponse(

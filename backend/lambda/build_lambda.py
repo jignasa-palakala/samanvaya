@@ -31,7 +31,9 @@ def main():
         check=True)
 
     # Trim anything Lambda does not need, to stay under the 250 MB limit.
-    for pattern in ("__pycache__", "tests", "test", "*.dist-info"):
+    # Keep *.dist-info: openai (and others) read their own package metadata at
+    # import time and fail with PackageNotFoundError without it.
+    for pattern in ("__pycache__", "tests", "test"):
         for path in BUILD.rglob(pattern):
             if path.is_dir():
                 shutil.rmtree(path, ignore_errors=True)
