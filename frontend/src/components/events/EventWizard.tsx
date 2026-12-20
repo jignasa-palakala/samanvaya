@@ -157,6 +157,70 @@ export function EventWizard({ event = null, onClose, onSaved }: EventWizardProps
         if (mouseEvent.target === mouseEvent.currentTarget && !saving) onClose()
       }}
     >
+      {/* Scoped overrides inside EventWizard.tsx so index.css stays untouched */}
+      <style>{`
+        .event-wizard .wizard-eyebrow { font-size: 11px; letter-spacing: 1.8px; }
+        .event-wizard .wizard-header .wizard-script { font-size: 38px; line-height: 1.1; }
+        .event-wizard .wizard-header p { font-size: 13.5px; line-height: 1.45; }
+        .event-wizard .wizard-progress-step > span { width: 32px; height: 32px; font-size: 12px; font-weight: 600; }
+        .event-wizard .wizard-progress-step:not(:last-child)::after { top: 15px; left: calc(50% + 19px); width: calc(100% - 38px); }
+        .event-wizard .wizard-progress-step small { font-size: 11px; }
+        .event-wizard .wizard-step { gap: 18px; }
+        .event-wizard .wizard-step-title > span { font-size: 11px; letter-spacing: 1.6px; }
+        .event-wizard .wizard-step-title h3 { font-size: 36px; line-height: 1.05; }
+        .event-wizard .wizard-step-title p { font-size: 13.5px; line-height: 1.5; }
+        .event-wizard .event-field > label { font-size: 13px; margin-bottom: 7px; }
+        .event-wizard .event-field > label span { font-size: 11.5px; }
+        .event-wizard .event-field input,
+        .event-wizard .event-field select,
+        .event-wizard .event-field textarea,
+        .event-wizard .wizard-input-icon { font-size: 14.5px; }
+        .event-wizard .event-field input,
+        .event-wizard .event-field select,
+        .event-wizard .wizard-input-icon { min-height: 45px; }
+        .event-wizard .event-field textarea { min-height: 82px; }
+        .event-wizard .event-field input::placeholder,
+        .event-wizard .event-field textarea::placeholder { font-size: 13.5px; }
+        .event-wizard .event-error { font-size: 12px; }
+        .event-wizard .event-choice { min-height: 38px; padding: 0 14px; font-size: 13px; }
+        .event-wizard .calendar-weekdays { font-size: 11px; }
+        .event-wizard .calendar-grid:not(.calendar-weekdays) button { width: 36px; height: 36px; font-size: 12.5px; }
+        .event-wizard .venue-setting-card { font-size: 14px; }
+        .event-wizard .guest-count-copy { font-size: 14.5px; font-weight: 500; }
+        .event-wizard .guest-stepper { gap: 10px; }
+        .event-wizard .guest-stepper button { width: 38px; height: 38px; font-size: 20px; }
+        .event-wizard .guest-count-input {
+          width: 84px;
+          height: 40px;
+          padding: 0 8px;
+          border: 1px solid #d8cab3;
+          border-radius: 7px;
+          background: #fff;
+          color: #3d362d;
+          font-family: var(--serif);
+          font-size: 22px;
+          font-weight: 600;
+          text-align: center;
+          -moz-appearance: textfield;
+        }
+        .event-wizard .guest-count-input::-webkit-outer-spin-button,
+        .event-wizard .guest-count-input::-webkit-inner-spin-button {
+          -webkit-appearance: none;
+          margin: 0;
+        }
+        .event-wizard .guest-count-input:focus {
+          border-color: #b69a68;
+          outline: 3px solid rgba(174, 144, 85, 0.14);
+        }
+        .event-wizard .wizard-back,
+        .event-wizard .wizard-next { min-height: 42px; padding: 0 18px; font-size: 13.5px; }
+        .event-wizard .wizard-step-count { font-size: 12px; }
+        .event-wizard .event-form-error { font-size: 13px; }
+        @media (max-width: 740px) {
+          .event-wizard .wizard-progress-step small { max-width: 62px; font-size: 9.5px; }
+        }
+      `}</style>
+
       <section
         className="event-wizard"
         role="dialog"
@@ -301,10 +365,10 @@ export function EventWizard({ event = null, onClose, onSaved }: EventWizardProps
               </Field>
               <div className="wizard-three-column">
                 <Field label="Length" id="venue-length" error={errors.venue_length}>
-                  <input id="venue-length" type="number" min="0.1" step="0.1" value={draft.venue_length} onChange={(change) => update('venue_length', change.target.value)} placeholder="120" />
+                  <input id="venue-length" type="number" inputMode="decimal" min="0.1" step="0.1" value={draft.venue_length} onChange={(change) => update('venue_length', change.target.value)} placeholder="120" />
                 </Field>
                 <Field label="Width" id="venue-width" error={errors.venue_width}>
-                  <input id="venue-width" type="number" min="0.1" step="0.1" value={draft.venue_width} onChange={(change) => update('venue_width', change.target.value)} placeholder="90" />
+                  <input id="venue-width" type="number" inputMode="decimal" min="0.1" step="0.1" value={draft.venue_width} onChange={(change) => update('venue_width', change.target.value)} placeholder="90" />
                 </Field>
                 <Field label="Unit" id="venue-unit">
                   <select id="venue-unit" value={draft.venue_unit} onChange={(change) => update('venue_unit', change.target.value as EventDraft['venue_unit'])}>
@@ -314,7 +378,7 @@ export function EventWizard({ event = null, onClose, onSaved }: EventWizardProps
                 </Field>
               </div>
               <Field label="Venue capacity" id="venue-capacity" error={errors.venue_capacity}>
-                <input id="venue-capacity" type="number" min="1" value={draft.venue_capacity} onChange={(change) => update('venue_capacity', change.target.value)} placeholder="How many guests can the venue welcome?" />
+                <input id="venue-capacity" type="number" inputMode="numeric" min="1" value={draft.venue_capacity} onChange={(change) => update('venue_capacity', change.target.value)} placeholder="How many guests can the venue welcome?" />
               </Field>
             </div>
           )}
@@ -326,7 +390,31 @@ export function EventWizard({ event = null, onClose, onSaved }: EventWizardProps
                 <div className="guest-count-copy"><UsersRound size={20} /><span>Guests expected</span></div>
                 <div className="guest-stepper">
                   <button type="button" aria-label="Remove one guest" onClick={() => update('expected_guest_count', Math.max(1, draft.expected_guest_count - 1))}>−</button>
-                  <output aria-live="polite">{draft.expected_guest_count}</output>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    className="guest-count-input"
+                    aria-label="Expected guest count"
+                    min={1}
+                    max={50000}
+                    value={draft.expected_guest_count === 0 ? '' : draft.expected_guest_count}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      if (val === '') {
+                        update('expected_guest_count', 0)
+                        return
+                      }
+                      const num = parseInt(val, 10)
+                      if (!Number.isNaN(num)) {
+                        update('expected_guest_count', Math.min(50000, Math.max(0, num)))
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!draft.expected_guest_count || draft.expected_guest_count < 1) {
+                        update('expected_guest_count', 1)
+                      }
+                    }}
+                  />
                   <button type="button" aria-label="Add one guest" onClick={() => update('expected_guest_count', Math.min(50000, draft.expected_guest_count + 1))}>+</button>
                 </div>
               </div>
@@ -341,7 +429,7 @@ export function EventWizard({ event = null, onClose, onSaved }: EventWizardProps
                 </div>
               </Field>
               <Field label="Preferred seats at each table" id="table-capacity" error={errors.preferred_table_capacity}>
-                <input id="table-capacity" type="number" min="1" max="100" value={draft.preferred_table_capacity || ''} onChange={(change) => update('preferred_table_capacity', Number(change.target.value))} />
+                <input id="table-capacity" type="number" inputMode="numeric" min="1" max="100" value={draft.preferred_table_capacity || ''} onChange={(change) => update('preferred_table_capacity', Number(change.target.value))} />
               </Field>
               <Field label="Dining & dietary wishes" id="dining-requirements" optional>
                 <textarea id="dining-requirements" rows={3} value={draft.dining_requirements} onChange={(change) => update('dining_requirements', change.target.value)} placeholder="Vegetarian, allergies or dining notes…" maxLength={1200} />
