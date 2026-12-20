@@ -20,12 +20,15 @@ import { useAuth } from '../contexts/AuthContext'
 import { getApiError } from '../services/api'
 import { eventsService } from '../services/events'
 import { layoutsService } from '../services/layouts'
-import { invokeSeatingLambda, tablesToCsv } from '../services/seatingLambda'
+import { invokeSeatingLambda } from '../services/seatingLambda'
 import type { WeddingEvent } from '../types/events'
 import type { GuestRecord, LambdaResponse, SeatingAssignment, VenueTableRecord } from '../types/seating'
 import type { VenueLayout, VenueObject } from '../types/venue'
 import { parseVenueCsv } from '../utils/venueCsv'
 import { pixelsPerWorldUnit, venuePixels, worldToCanvas } from '../utils/worldCoordinates'
+import jsPDF from 'jspdf'
+import autoTable from 'jspdf-autotable'
+import html2canvas from 'html2canvas'
 
 type Unit = 'feet' | 'metres'
 
@@ -95,17 +98,6 @@ function writeJson(key: string, value: unknown) {
   } catch {
     // Storage is full or blocked; the plan just will not be remembered.
   }
-}
-
-function downloadText(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
 }
 
 // Centre of an object in canvas pixels. Konva rotates a group around its top-left corner.
@@ -269,8 +261,8 @@ export function SeatingPlanPage() {
   const [search, setSearch] = useState('')
   const [keepExisting, setKeepExisting] = useState(false)
   const [timeLimit, setTimeLimit] = useState(30)
-  const [zoom, setZoom] = useState(1)
-  const [autoFit, setAutoFit] = useState(true)
+  const [zoom, setZoom] = useState(0.8)
+  const [autoFit, setAutoFit] = useState(false)
   const [host, setHost] = useState({ w: 800, h: 520 })
   const [offset, setOffset] = useState({ left: 0, top: 0 })
   const [signingOut, setSigningOut] = useState(false)
@@ -515,17 +507,78 @@ export function SeatingPlanPage() {
     })
   }
 
-  function exportPlan() {
-    const names = new Map(tables.map((t) => [t.id, t.name]))
-    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`
-    const rows = [...assignments]
-      .sort((a, b) => (names.get(a.table_id) ?? '').localeCompare(names.get(b.table_id) ?? '') || a.guest_id.localeCompare(b.guest_id))
-      .map((a) => {
-        const g = guestById.get(a.guest_id)
-        return [a.guest_id, g?.name ?? '', g?.family_id ?? '', names.get(a.table_id) ?? a.table_id].map(esc).join(',')
-      })
-    downloadText('seating_plan.csv', ['guest_id,name,family_id,table', ...rows].join('\n'))
+  async function exportPlanPdf() {
+  const doc = new jsPDF()
+  const title = event?.name ? `${event.name} — Seating Plan` : 'Seating Plan'
+  const totalTables = new Set(assignments.map((a) => a.table_id)).size
+
+  // --- Page 1: Title + Floor Plan Snapshot (with T01 / 13/16 badges) ---
+  doc.setFontSize(16)
+  doc.setTextColor(0)
+  doc.text(title, 14, 18)
+  doc.setFontSize(10)
+  doc.setTextColor(100)
+  doc.text(
+    `${assignments.length} guests seated at ${totalTables} tables · Exported ${new Date().toLocaleDateString()}`,
+    14,
+    25,
+  )
+
+  // <--- It goes right here --->
+  if (wrapRef.current) {
+    const snapshot = await html2canvas(wrapRef.current, { backgroundColor: '#FFFEFA', scale: 2 })
+    const imgData = snapshot.toDataURL('image/png')
+    const pageW = doc.internal.pageSize.getWidth() - 28
+    const pageH = doc.internal.pageSize.getHeight() - 45
+    const ratio = Math.min(pageW / snapshot.width, pageH / snapshot.height)
+    const imgW = snapshot.width * ratio
+    const imgH = snapshot.height * ratio
+    doc.addImage(imgData, 'PNG', 14, 32, imgW, imgH)
+    doc.addPage() // Start the guest list on Page 2
   }
+
+  // --- Page 2+: Guest List by Table ---
+  const rows: string[][] = []
+  const sortedTables = [...tables].sort((a, b) => a.name.localeCompare(b.name))
+
+  sortedTables.forEach((t) => {
+    const guestsHere = seatedByTable.get(t.id) ?? []
+    if (guestsHere.length === 0) return
+
+    const guestList = guestsHere
+      .map((g) => {
+        const flags = [
+          g.wheelchair ? 'wheelchair' : '',
+          g.age_group === 'senior' ? 'senior' : '',
+        ]
+          .filter(Boolean)
+          .join(', ')
+        return flags ? `${g.name} (${flags})` : g.name
+      })
+      .join('\n')
+
+    rows.push([
+      t.name,
+      `${guestsHere.length} / ${t.capacity}`,
+      guestList,
+    ])
+  })
+
+  autoTable(doc, {
+    startY: wrapRef.current ? 18 : 32,
+    head: [['Table', 'Seats', 'Guests']],
+    body: rows,
+    styles: { fontSize: 9, cellPadding: 3, valign: 'top' },
+    headStyles: { fillColor: [168, 134, 67] },
+    columnStyles: {
+      0: { cellWidth: 22, fontStyle: 'bold' },
+      1: { cellWidth: 22 },
+      2: { cellWidth: 'auto' },
+    },
+  })
+
+  doc.save('seating_plan.pdf')
+}
 
   async function handleSignOut() {
     setSigningOut(true)
@@ -667,18 +720,24 @@ export function SeatingPlanPage() {
                     <button type="button" className="event-bottom-back" onClick={() => { setAutoFit(false); setZoom((z) => Math.max(0.1, Number((z / 1.2).toFixed(3)))) }} aria-label="Zoom out"><Minus size={14} /></button>
                     <span style={{ fontSize: 13, minWidth: 40, textAlign: 'center' }}>{Math.round(zoom * 100)}%</span>
                     <button type="button" className="event-bottom-back" onClick={() => { setAutoFit(false); setZoom((z) => Math.min(5, Number((z * 1.2).toFixed(3)))) }} aria-label="Zoom in"><Plus size={14} /></button>
-                    <button type="button" className="event-bottom-back" onClick={() => setAutoFit(true)}>Fit to screen</button>
+                    <button
+  type="button"
+  className="event-bottom-back"
+  onClick={() => {
+    setAutoFit(false)
+    setZoom(0.8)
+  }}
+>
+  Fit to screen
+</button>
                     {source === 'csv' && (
                       <button type="button" className="event-bottom-back" onClick={() => fileInputRef.current?.click()}>
                         <Upload size={14} /> Replace venue.csv
                       </button>
                     )}
-                    <button type="button" className="event-bottom-back" disabled={tables.length === 0} onClick={() => downloadText('venue.csv', tablesToCsv(tableRecords()))}>
-                      <Download size={14} /> venue.csv
-                    </button>
-                    <button type="button" className="event-bottom-back" disabled={assignments.length === 0} onClick={exportPlan}>
-                      <Download size={14} /> seating_plan.csv
-                    </button>
+                    <button type="button" className="event-bottom-back" disabled={assignments.length === 0} onClick={() => void exportPlanPdf()}>
+  <Download size={14} /> Download PDF
+</button>
                   </div>
                 </div>
 

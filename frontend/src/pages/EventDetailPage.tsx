@@ -277,6 +277,108 @@ const RSVP_STATUS_STYLES: Record<
   },
 }
 
+const FEATURE_TONES: Record<
+  string,
+  {
+    cardBg: string
+    border: string
+    topAccent: string
+    pillBg: string
+    pillText: string
+    iconBg: string
+    iconText: string
+    metaBg: string
+    metaBorder: string
+    btnText: string
+  }
+> = {
+  '01': { // Soft Sky
+    cardBg: '#F6F9FC',
+    border: '#D7E3EE',
+    topAccent: '#6B90B0',
+    pillBg: '#E6EFF6',
+    pillText: '#3A5A78',
+    iconBg: '#E6EFF6',
+    iconText: '#496E90',
+    metaBg: '#EDF3F8',
+    metaBorder: '#D7E3EE',
+    btnText: '#3A5A78',
+  },
+  '02': { // Pale Sage Green
+    cardBg: '#F5F9F3',
+    border: '#D6E4D1',
+    topAccent: '#709468',
+    pillBg: '#E4EFE0',
+    pillText: '#3D5E36',
+    iconBg: '#E4EFE0',
+    iconText: '#4E7546',
+    metaBg: '#ECF3E9',
+    metaBorder: '#D6E4D1',
+    btnText: '#3D5E36',
+  },
+  '03': { // Soft Butter Yellow
+    cardBg: '#FFFDF2',
+    border: '#EDE0B4',
+    topAccent: '#C29D3C',
+    pillBg: '#FBF2CF',
+    pillText: '#785D18',
+    iconBg: '#FBF2CF',
+    iconText: '#967422',
+    metaBg: '#FCF6DE',
+    metaBorder: '#EDE0B4',
+    btnText: '#785D18',
+  },
+  '05': { // Soft Lavender
+    cardBg: '#F8F6FC',
+    border: '#E0D9EC',
+    topAccent: '#8673A8',
+    pillBg: '#ECE6F5',
+    pillText: '#534173',
+    iconBg: '#ECE6F5',
+    iconText: '#6B5690',
+    metaBg: '#F1EDF7',
+    metaBorder: '#E0D9EC',
+    btnText: '#534173',
+  },
+  '04': { // Dusty Blush / Rose
+    cardBg: '#FDF6F6',
+    border: '#EED6D6',
+    topAccent: '#BD6E6E',
+    pillBg: '#F7E4E4',
+    pillText: '#803E3E',
+    iconBg: '#F7E4E4',
+    iconText: '#9C5252',
+    metaBg: '#F9ECEC',
+    metaBorder: '#EED6D6',
+    btnText: '#803E3E',
+  },
+  '06': { // Pale Mint
+    cardBg: '#F3FAF8',
+    border: '#CFE4DE',
+    topAccent: '#5C9688',
+    pillBg: '#E0F0EB',
+    pillText: '#2F6256',
+    iconBg: '#E0F0EB',
+    iconText: '#407A6C',
+    metaBg: '#E9F4F1',
+    metaBorder: '#CFE4DE',
+    btnText: '#2F6256',
+  },
+  '07': { // Warm Peach / Terracotta
+    cardBg: '#FDF7F2',
+    border: '#EBD9C8',
+    topAccent: '#C07F52',
+    pillBg: '#F7E8DB',
+    pillText: '#7D4B28',
+    iconBg: '#F7E8DB',
+    iconText: '#996038',
+    metaBg: '#F9EFE6',
+    metaBorder: '#EBD9C8',
+    btnText: '#7D4B28',
+  },
+}
+
+
 export function EventDetailPage() {
   const [inviteModalTab, setInviteModalTab] = useState<'card' | 'rsvp'>('card')
   const [rsvpFilter, setRsvpFilter] = useState<'all' | GuestRecord['rsvp_status']>('all')
@@ -943,26 +1045,59 @@ async function handleCopyRsvpLink() {
               </header>
 
               <div className="event-workspace-grid">
-                {workspaceFeatures.map((feature, idx) => (
-                  <article
-                    key={feature.priority}
-                    className="workspace-feature-card"
-                    data-reveal
-                    data-stagger={String((idx % 3) * 0.08)}
-                  >
-                    <div className="workspace-feature-top">
-                      <span className="workspace-priority-pill">{feature.priority}</span>
-                      <span className="workspace-feature-icon">{feature.icon}</span>
-                    </div>
-                    <h3>{feature.title}</h3>
-                    <p className="workspace-feature-sub">{feature.subtitle}</p>
-                    <span className="workspace-feature-meta">{feature.meta}</span>
-                    <button type="button" className="workspace-feature-btn" onClick={feature.onAction}>
-                      {feature.actionLabel} <ArrowUpRight size={14} />
-                    </button>
-                  </article>
-                ))}
-              </div>
+  {workspaceFeatures.map((feature, idx) => {
+    const tone = FEATURE_TONES[feature.priority] ?? FEATURE_TONES['01']
+    return (
+      <article
+  key={feature.priority}
+  className="workspace-feature-card"
+  data-reveal
+  data-stagger={String((idx % 3) * 0.08)}
+  style={{
+    background: tone.cardBg,
+    borderColor: tone.border,
+    borderTop: `4px solid ${tone.topAccent}`,
+    gridColumn: feature.priority === '07' ? '2 / 3' : undefined,
+  }}
+>
+        <div className="workspace-feature-top">
+          <span
+            className="workspace-priority-pill"
+            style={{ background: tone.pillBg, color: tone.pillText }}
+          >
+            {feature.priority}
+          </span>
+          <span
+            className="workspace-feature-icon"
+            style={{ background: tone.iconBg, color: tone.iconText }}
+          >
+            {feature.icon}
+          </span>
+        </div>
+        <h3>{feature.title}</h3>
+        <p className="workspace-feature-sub">{feature.subtitle}</p>
+        <span
+          className="workspace-feature-meta"
+          style={{
+            background: tone.metaBg,
+            borderColor: tone.metaBorder,
+            color: tone.pillText,
+          }}
+        >
+          {feature.meta}
+        </span>
+        <button
+          type="button"
+          className="workspace-feature-btn"
+          onClick={feature.onAction}
+          style={{ color: tone.btnText }}
+        >
+          {feature.actionLabel} <ArrowUpRight size={14} />
+        </button>
+      </article>
+    )
+  })}
+</div>
             </div>
           </section>
 
