@@ -360,6 +360,63 @@ export function VenueDesignerPage() {
     link.click()
     link.remove()
   }
+  function printFloorPlan() {
+    const dataUrl = canvasRef.current?.toDataURL()
+    if (!dataUrl) return
+
+    const printWindow = window.open('', '_blank', 'width=1100,height=800')
+    if (!printWindow) return
+
+    printWindow.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>${event?.name || 'Venue Layout'}</title>
+          <style>
+            @page { size: landscape; margin: 16mm; }
+            body {
+              margin: 0;
+              font-family: "DM Sans", "Segoe UI", sans-serif;
+              color: #39352f;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+            }
+            .header {
+              width: 100%;
+              display: flex;
+              justify-content: space-between;
+              align-items: baseline;
+              border-bottom: 1px solid #e5ddd0;
+              padding-bottom: 8px;
+              margin-bottom: 16px;
+            }
+            .header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+            .header span { font-size: 12px; color: #756d63; }
+            img {
+              max-width: 100%;
+              max-height: 80vh;
+              object-fit: contain;
+              border: 1px solid #e5ddd0;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <h1>${event?.name || 'Venue Layout'}</h1>
+            <span>${setup.name || 'Venue'} · ${setup.length} × ${setup.width} ${setup.unit} · ${setup.venueType}</span>
+          </div>
+          <img src="${dataUrl}" alt="Venue floor plan" />
+          <script>
+            const img = document.querySelector('img');
+            img.onload = () => { window.print(); window.close(); };
+          </script>
+        </body>
+      </html>
+    `)
+    printWindow.document.close()
+  }
 
   if (!event) {
     return <main className="venue-loading"><span className="callback-spinner" /><p>Preparing the venue studio…</p>{saveError && <p role="alert">{saveError}</p>}</main>
@@ -584,20 +641,33 @@ export function VenueDesignerPage() {
       )}
 
       {exportOpen && (
-        <div className="venue-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setExportOpen(false)}>
-          <section className="venue-modal venue-export-modal" role="dialog" aria-modal="true">
-            <button type="button" className="venue-modal-close" onClick={() => setExportOpen(false)}><X size={18} /></button>
-            <span className="venue-panel-kicker">Layout output</span><h2>Preview & export</h2>
-            <div className="venue-export-summary">
-              <strong>{event.name}</strong><span>{setup.name}</span><span>{setup.length} × {setup.width} {setup.unit}</span>
-            </div>
-            <div className="venue-export-actions">
-              <button type="button" onClick={downloadPNG}><Download size={16} /> Export PNG</button>
-              <button type="button" onClick={() => window.print()}><Download size={16} /> Print / Export PDF</button>
-            </div>
-          </section>
-        </div>
-      )}
+  <div className="venue-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setExportOpen(false)}>
+    <style>{`
+      .venue-export-actions button {
+        cursor: pointer;
+        transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+      }
+      .venue-export-actions button:hover {
+        background: #f5eee2;
+        border-color: #b49965;
+      }
+      .venue-export-actions button:active {
+        transform: translateY(1px);
+      }
+    `}</style>
+    <section className="venue-modal venue-export-modal" role="dialog" aria-modal="true">
+      <button type="button" className="venue-modal-close" onClick={() => setExportOpen(false)}><X size={18} /></button>
+      <span className="venue-panel-kicker">Layout output</span><h2>Preview & export</h2>
+      <div className="venue-export-summary">
+        <strong>{event.name}</strong><span>{setup.name}</span><span>{setup.length} × {setup.width} {setup.unit}</span>
+      </div>
+      <div className="venue-export-actions">
+        <button type="button" onClick={downloadPNG}><Download size={16} /> Export PNG</button>
+        <button type="button" onClick={printFloorPlan}><Download size={16} /> Print / Export PDF</button>
+      </div>
+    </section>
+  </div>
+)}
 
       {saveError && <div className="venue-save-toast" role="alert">{saveError}<button type="button" onClick={() => setSaveError('')}><X size={14} /></button></div>}
       {placementNotice && <div className="venue-placement-toast" role="status"><Check size={14} /> {placementNotice}</div>}

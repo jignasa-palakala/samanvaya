@@ -22,19 +22,29 @@ def _from_metres(value: float, unit: str) -> float:
     return value / FEET_TO_METRES if unit == "feet" else value
 
 
+MAX_ACCESSIBLE_WIDTH_METRES = 3.0
+
+
 def _accessible_width(requirements: str) -> float:
-    match = re.search(
-        r"(\d+(?:\.\d+)?)\s*(metres?|meters?|m|feet|foot|ft)\b",
-        requirements,
-        flags=re.IGNORECASE,
+    """Aisle width from text such as 'aisles at least 1.5 m wide'.
+
+    Only a measurement that sits next to an aisle/path/route/clearance word is
+    used, so distances like 'table within 20 m of the entrance' are ignored.
+    The result is capped so one odd number cannot remove every table.
+    """
+    default = 2 * ACCESSIBLE_CLEARANCE_METRES
+    number = r"(\d+(?:\.\d+)?)\s*(metres?|meters?|m|feet|foot|ft)\b"
+    word = r"(?:aisles?|paths?|pathways?|routes?|clearance|corridors?|walkways?)"
+    match = (
+        re.search(rf"{word}\W+(?:\w+\W+){{0,4}}?{number}", requirements, flags=re.IGNORECASE)
+        or re.search(rf"{number}\s+(?:wide\s+)?{word}", requirements, flags=re.IGNORECASE)
     )
     if not match:
-        return 2 * ACCESSIBLE_CLEARANCE_METRES
+        return default
     requested = float(match.group(1))
-    unit = match.group(2).lower()
-    if unit in {"feet", "foot", "ft"}:
+    if match.group(2).lower() in {"feet", "foot", "ft"}:
         requested *= FEET_TO_METRES
-    return max(2 * ACCESSIBLE_CLEARANCE_METRES, requested)
+    return min(MAX_ACCESSIBLE_WIDTH_METRES, max(default, requested))
 
 
 def _is_round_table(object_type: str | None) -> bool:
@@ -386,6 +396,7 @@ class VenueGeometryEngine:
         chair_count: int | None = None,
         chair_arrangement: str | None = None,
         label: str | None = None,
+        accessibility: bool = False,
     ) -> LayoutObject:
         return LayoutObject(
             id=f"{object_type}-{uuid.uuid4()}",
@@ -402,6 +413,7 @@ class VenueGeometryEngine:
             chair_count=chair_count,
             chair_arrangement=chair_arrangement,
             label=label,
+            accessibility=accessibility,
             unit="metres",
         )
 
@@ -649,6 +661,21 @@ class VenueGeometryEngine:
             objects.append(candidate)
             reserved.append(_bounds(candidate.model_dump(mode="json"), "metres"))
             placed += 1
+
+        # Flag the tables nearest the entrance as wheelchair-accessible so the
+        # seating planner always has somewhere to seat guests who need one.
+        entrance_point = {
+            "North": (width / 2, 0.0),
+            "South": (width / 2, height),
+            "East": (width, height / 2),
+        }.get(entrance_location, (0.0, height / 2))
+        dining_tables = [item for item in objects if item.category == "Dining"]
+        dining_tables.sort(
+            key=lambda t: (t.x + t.width / 2 - entrance_point[0]) ** 2
+            + (t.y + t.height / 2 - entrance_point[1]) ** 2
+        )
+        for table in dining_tables[: max(2, math.ceil(len(dining_tables) * 0.25))]:
+            table.accessibility = True
 
         stage = objects[0]
         stage_center_y = stage.y + stage.height / 2

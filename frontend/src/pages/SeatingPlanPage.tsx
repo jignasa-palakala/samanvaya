@@ -442,6 +442,12 @@ export function SeatingPlanPage() {
     }))
   }
 
+  
+  useEffect(() => {
+    if (!eventId || tables.length === 0) return
+    writeJson(`samanvaya:tables:${eventId}`, tableRecords())
+  }, [eventId, tables])
+  
   function setOverride(tableId: string, patch: Overrides) {
     const next = { ...overrides, [tableId]: { ...overrides[tableId], ...patch } }
     setOverrides(next)
