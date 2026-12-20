@@ -2,7 +2,6 @@ import { ArrowRight, Mail } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AuthLayout } from '../../components/auth/AuthLayout'
-import { GoogleButton } from '../../components/auth/GoogleButton'
 import { PasswordField } from '../../components/auth/PasswordField'
 import { useAuth } from '../../contexts/AuthContext'
 import { getApiError } from '../../services/api'
@@ -42,8 +41,6 @@ export function LoginPage() {
         <h2>Welcome back</h2>
         <p>Sign in to pick up where the planning magic happens.</p>
       </div>
-      <GoogleButton label="Sign in with Google" />
-      <div className="form-divider"><span>or continue with email</span></div>
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
         <div className="field">
           <label htmlFor="login-email">Email address</label>

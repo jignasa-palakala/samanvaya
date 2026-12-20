@@ -80,7 +80,73 @@ function makeEmptyDraft(existing: GuestRecord[], defaultFamilyId = ''): GuestDra
     existing_table_id: '',
   }
 }
+const RSVP_STYLES: Record<
+  GuestRecord['rsvp_status'],
+  { label: string; bg: string; border: string; text: string; dot: string }
+> = {
+  confirmed: {
+    label: 'Confirmed',
+    bg: '#ecfdf3',
+    border: '#abefc6',
+    text: '#067647',
+    dot: '#17b26a',
+  },
+  pending: {
+    label: 'Pending',
+    bg: '#fffaeb',
+    border: '#fedf89',
+    text: '#b54708',
+    dot: '#f79009',
+  },
+  declined: {
+    label: 'Declined',
+    bg: '#fef3f2',
+    border: '#fecdca',
+    text: '#b42318',
+    dot: '#f04438',
+  },
+}
 
+const PRIORITY_STYLES: Record<
+  GuestRecord['priority'],
+  { label: string; bg: string; border: string; text: string }
+> = {
+  high: {
+    label: 'High (VIP)',
+    bg: '#fdf2f4',
+    border: '#f7c6d0',
+    text: '#a61b46',
+  },
+  medium: {
+    label: 'Medium',
+    bg: '#fff8eb',
+    border: '#f3d9a4',
+    text: '#8c5a08',
+  },
+  low: {
+    label: 'Low',
+    bg: '#f5f4f0',
+    border: '#dfd8c8',
+    text: '#5c5548',
+  },
+}
+
+const fieldStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '10px 12px',
+  borderRadius: 10,
+  border: '1px solid #dfd4bf',
+  background: '#fff',
+  color: '#2c251d',
+  fontSize: 14,
+  outline: 'none',
+}
+
+const labelTextStyle: React.CSSProperties = {
+  fontSize: 12.5,
+  fontWeight: 600,
+  color: '#5a4e3c',
+}
 
 export function GuestManagementPage() {
   const { eventId } = useParams<{ eventId: string }>()
@@ -467,212 +533,328 @@ export function GuestManagementPage() {
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 440px) minmax(0, 1fr)', gap: 24, alignItems: 'start' }}>
-            <form className="workspace-feature-card" onSubmit={handleSaveGuest}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <div>
-                  <span className="workspace-priority-pill">
-                    {editingId ? `Editing ${editingId}` : `Auto ID: ${draft.guest_id}`}
-                  </span>
-                  <h2 style={{ margin: '8px 0 0', fontSize: '1.25rem' }}>
-                    {editingId ? 'Update guest' : 'Add a guest'}
-                  </h2>
-                </div>
-                {editingId && (
-                  <button
-                    type="button"
-                    className="event-bottom-back"
-                    onClick={() => {
-                      setEditingId(null)
-                      setDraft(makeEmptyDraft(guests))
-                    }}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
+            <form
+  className="workspace-feature-card"
+  onSubmit={handleSaveGuest}
+  style={{
+    background: '#fffdf8',
+    border: '1px solid #d9c9a8',
+    borderRadius: 20,
+    padding: 22,
+    boxShadow: '0 8px 24px rgba(82, 62, 31, 0.06)',
+  }}
+>
+  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+    <div>
+      <span
+        className="workspace-priority-pill"
+        style={{ background: '#f2ead9', color: '#6b532e', fontWeight: 700, fontSize: 11.5 }}
+      >
+        {editingId ? `Editing ${editingId}` : `Auto ID: ${draft.guest_id}`}
+      </span>
+      <h2 style={{ margin: '8px 0 0', fontSize: '1.35rem', color: '#2b241b' }}>
+        {editingId ? 'Update guest' : 'Add a guest'}
+      </h2>
+    </div>
+    {editingId && (
+      <button
+        type="button"
+        className="event-bottom-back"
+        onClick={() => {
+          setEditingId(null)
+          setDraft(makeEmptyDraft(guests))
+        }}
+      >
+        Cancel
+      </button>
+    )}
+  </div>
 
-              <div style={{ display: 'grid', gap: 12 }}>
-                <label style={{ display: 'grid', gap: 4 }}>
-                  <span>Full name *</span>
-                  <input
-                    required
-                    placeholder="e.g. Prakash Garg"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  />
-                </label>
+  <div style={{ display: 'grid', gap: 14 }}>
+    {/* Full Name */}
+    <label style={{ display: 'grid', gap: 5 }}>
+      <span style={labelTextStyle}>Full name *</span>
+      <input
+        required
+        placeholder="e.g. Prakash Garg"
+        value={draft.name}
+        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+        style={fieldStyle}
+      />
+    </label>
 
-                <div className="workspace-modal-box" style={{ display: 'grid', gap: 8 }}>
-                  <strong>Family & seating group</strong>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
-                    <select
-                      value={draft.family_id}
-                      onChange={(e) => {
-                        const fid = e.target.value
-                        setDraft({
-                          ...draft,
-                          family_id: fid,
-                          family_label: familyNames[fid] ?? '',
-                          preferred_group: draft.preferred_group || fid,
-                        })
-                      }}
-                    >
-                      <option value="">No family group</option>
-                      {families.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.label} ({f.id})
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" className="event-bottom-back" onClick={() => setDraft({ ...draft, family_id: nextFamilyId(guests) })}>
-                      New ID
-                    </button>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
-                    <input
-                      placeholder="Create named family (e.g. Garg Family)"
-                      value={newFamilyName}
-                      onChange={(e) => setNewFamilyName(e.target.value)}
-                    />
-                    <button type="button" className="event-bottom-back" onClick={handleCreateFamily}>
-                      <Plus size={14} /> Add
-                    </button>
-                  </div>
-                  <label style={{ display: 'grid', gap: 4 }}>
-                    <span>Preferred seating group (defaults to family)</span>
-                    <input
-                      placeholder="e.g. F01 or College Friends"
-                      value={draft.preferred_group}
-                      onChange={(e) => setDraft({ ...draft, preferred_group: e.target.value })}
-                    />
-                  </label>
-                </div>
+    {/* Color-coded RSVP Pills */}
+    <div style={{ display: 'grid', gap: 6 }}>
+      <span style={labelTextStyle}>RSVP status</span>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+        {(['confirmed', 'pending', 'declined'] as const).map((status) => {
+          const s = RSVP_STYLES[status]
+          const active = draft.rsvp_status === status
+          return (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setDraft({ ...draft, rsvp_status: status })}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '9px 10px',
+                borderRadius: 10,
+                border: `1.5px solid ${active ? s.dot : '#e4dac6'}`,
+                background: active ? s.bg : '#fff',
+                color: active ? s.text : '#5a4e3c',
+                fontWeight: active ? 700 : 500,
+                fontSize: 13,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: active ? s.dot : '#d1c6b2',
+                }}
+              />
+              {s.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <label style={{ display: 'grid', gap: 4 }}>
-                    <span>Age group</span>
-                    <select
-                      value={draft.age_group}
-                      onChange={(e) => setDraft({ ...draft, age_group: e.target.value as GuestRecord['age_group'] })}
-                    >
-                      <option value="adult">Adult</option>
-                      <option value="senior">Senior</option>
-                      <option value="child">Child</option>
-                      <option value="infant">Infant</option>
-                    </select>
-                  </label>
-                  <label style={{ display: 'grid', gap: 4 }}>
-                    <span>RSVP status</span>
-                    <select
-                      value={draft.rsvp_status}
-                      onChange={(e) => setDraft({ ...draft, rsvp_status: e.target.value as GuestRecord['rsvp_status'] })}
-                    >
-                      <option value="confirmed">Confirmed</option>
-                      <option value="pending">Pending</option>
-                      
-                      <option value="declined">Declined</option>
-                    </select>
-                  </label>
-                  <label style={{ display: 'grid', gap: 4 }}>
-                    <span>Priority</span>
-                    <select
-                      value={draft.priority}
-                      onChange={(e) => setDraft({ ...draft, priority: e.target.value as GuestRecord['priority'] })}
-                    >
-                      <option value="high">High (VIP / Elders)</option>
-                      <option value="medium">Medium</option>
-                      <option value="low">Low</option>
-                    </select>
-                  </label>
-                  <label style={{ display: 'grid', gap: 4 }}>
-                    <span>Table preference</span>
-                    <select
-                      value={draft.table_preference}
-                      onChange={(e) => setDraft({ ...draft, table_preference: e.target.value })}
-                    >
-                      {TABLE_PREF_OPTIONS.map((opt) => (
-                        <option key={opt.label} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
+    {/* Family & Seating Group */}
+    <div
+      style={{
+        display: 'grid',
+        gap: 10,
+        padding: 14,
+        borderRadius: 14,
+        background: '#f7f1e5',
+        border: '1px solid #e5d9c3',
+      }}
+    >
+      <strong style={{ fontSize: 13, color: '#4a3d2a' }}>Family &amp; seating group</strong>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 8 }}>
+        <select
+          value={draft.family_id}
+          onChange={(e) => {
+            const fid = e.target.value
+            setDraft({
+              ...draft,
+              family_id: fid,
+              family_label: familyNames[fid] ?? '',
+              preferred_group: draft.preferred_group || fid,
+            })
+          }}
+          style={fieldStyle}
+        >
+          <option value="">No family group</option>
+          {families.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label} ({f.id})
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="event-bottom-back"
+          style={{ background: '#fff', whiteSpace: 'nowrap', borderRadius: 10 }}
+          onClick={() => setDraft({ ...draft, family_id: nextFamilyId(guests) })}
+        >
+          New ID
+        </button>
+      </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'center' }}>
-                  <label style={{ display: 'grid', gap: 4 }}>
-                    <span>Locked table ID (optional)</span>
-                    <input
-                      placeholder="e.g. T01"
-                      value={draft.existing_table_id}
-                      onChange={(e) => setDraft({ ...draft, existing_table_id: e.target.value })}
-                    />
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 20 }}>
-                    <input
-                      type="checkbox"
-                      checked={draft.wheelchair}
-                      onChange={(e) => setDraft({ ...draft, wheelchair: e.target.checked })}
-                    />
-                    Wheelchair access
-                  </label>
-                </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 8 }}>
+        <input
+          placeholder="New family name (e.g. Garg Family)"
+          value={newFamilyName}
+          onChange={(e) => setNewFamilyName(e.target.value)}
+          style={fieldStyle}
+        />
+        <button
+          type="button"
+          className="event-bottom-back"
+          style={{ background: '#fff', whiteSpace: 'nowrap', borderRadius: 10 }}
+          onClick={handleCreateFamily}
+        >
+          <Plus size={14} /> Add
+        </button>
+      </div>
 
-                <label style={{ display: 'grid', gap: 4 }}>
-                  <span>Special requirements (tags separated by ;)</span>
-                  <input
-                    placeholder="e.g. Jain meal;high chair;no draught"
-                    value={draft.special_requirements}
-                    onChange={(e) => setDraft({ ...draft, special_requirements: e.target.value })}
-                  />
-                </label>
+      <label style={{ display: 'grid', gap: 4 }}>
+        <span style={labelTextStyle}>Preferred seating group (defaults to family)</span>
+        <input
+          placeholder="e.g. F01 or College Friends"
+          value={draft.preferred_group}
+          onChange={(e) => setDraft({ ...draft, preferred_group: e.target.value })}
+          style={fieldStyle}
+        />
+      </label>
+    </div>
 
-                <div className="workspace-modal-box" style={{ display: 'grid', gap: 8 }}>
-                  <strong>Do not seat with (avoids)</strong>
-                  <input
-                    placeholder="Search guest name or ID to avoid…"
-                    value={avoidSearch}
-                    onChange={(e) => setAvoidSearch(e.target.value)}
-                  />
-                  {draft.avoid_guest_ids.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {draft.avoid_guest_ids.map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className="workspace-priority-pill"
-                          onClick={() => toggleAvoidGuest(id)}
-                          title="Click to remove"
-                        >
-                          {guestNameById.get(id) ?? id} ({id}) ×
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div style={{ maxHeight: 130, overflowY: 'auto', display: 'grid', gap: 4 }}>
-                    {candidateAvoidGuests.length === 0 ? (
-                      <span style={{ fontSize: 13, opacity: 0.7 }}>No other guests to pick yet.</span>
-                    ) : (
-                      candidateAvoidGuests.map((g) => {
-                        const selected = draft.avoid_guest_ids.includes(g.guest_id)
-                        return (
-                          <label key={g.guest_id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
-                            <input
-                              type="checkbox"
-                              checked={selected}
-                              onChange={() => toggleAvoidGuest(g.guest_id)}
-                            />
-                            <span>{g.name} <small style={{ opacity: 0.65 }}>({g.guest_id})</small></span>
-                          </label>
-                        )
-                      })
-                    )}
-                  </div>
-                </div>
+    {/* Age / Priority / Table Pref */}
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+      <label style={{ display: 'grid', gap: 5 }}>
+        <span style={labelTextStyle}>Age group</span>
+        <select
+          value={draft.age_group}
+          onChange={(e) => setDraft({ ...draft, age_group: e.target.value as GuestRecord['age_group'] })}
+          style={fieldStyle}
+        >
+          <option value="adult">Adult</option>
+          <option value="senior">Senior</option>
+          <option value="child">Child</option>
+          <option value="infant">Infant</option>
+        </select>
+      </label>
 
-                <button type="submit" className="event-edit-button" style={{ justifyContent: 'center' }}>
-                  {editingId ? 'Save changes' : 'Add guest to list'}
-                </button>
-              </div>
-            </form>
+      <label style={{ display: 'grid', gap: 5 }}>
+        <span style={labelTextStyle}>Priority</span>
+        <select
+          value={draft.priority}
+          onChange={(e) => setDraft({ ...draft, priority: e.target.value as GuestRecord['priority'] })}
+          style={{
+            ...fieldStyle,
+            background: PRIORITY_STYLES[draft.priority].bg,
+            borderColor: PRIORITY_STYLES[draft.priority].border,
+            color: PRIORITY_STYLES[draft.priority].text,
+            fontWeight: 600,
+          }}
+        >
+          <option value="high">High (VIP / Elders)</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </label>
+
+      <label style={{ display: 'grid', gap: 5 }}>
+        <span style={labelTextStyle}>Table preference</span>
+        <select
+          value={draft.table_preference}
+          onChange={(e) => setDraft({ ...draft, table_preference: e.target.value })}
+          style={fieldStyle}
+        >
+          {TABLE_PREF_OPTIONS.map((opt) => (
+            <option key={opt.label} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+      </label>
+
+      <label style={{ display: 'grid', gap: 5 }}>
+        <span style={labelTextStyle}>Locked table ID</span>
+        <input
+          placeholder="Optional (e.g. T01)"
+          value={draft.existing_table_id}
+          onChange={(e) => setDraft({ ...draft, existing_table_id: e.target.value })}
+          style={fieldStyle}
+        />
+      </label>
+    </div>
+
+    {/* Wheelchair Toggle Card */}
+    <label
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        padding: '10px 12px',
+        borderRadius: 10,
+        border: `1.5px solid ${draft.wheelchair ? '#3b82f6' : '#dfd4bf'}`,
+        background: draft.wheelchair ? '#eff6ff' : '#fff',
+        color: draft.wheelchair ? '#1d4ed8' : '#3d3428',
+        fontWeight: draft.wheelchair ? 600 : 500,
+        fontSize: 13.5,
+        cursor: 'pointer',
+      }}
+    >
+      <input
+        type="checkbox"
+        checked={draft.wheelchair}
+        onChange={(e) => setDraft({ ...draft, wheelchair: e.target.checked })}
+      />
+      Wheelchair access required
+    </label>
+
+    {/* Special Requirements */}
+    <label style={{ display: 'grid', gap: 5 }}>
+      <span style={labelTextStyle}>Special requirements (separated by ;)</span>
+      <input
+        placeholder="e.g. Jain meal; high chair; no draught"
+        value={draft.special_requirements}
+        onChange={(e) => setDraft({ ...draft, special_requirements: e.target.value })}
+        style={fieldStyle}
+      />
+    </label>
+
+    {/* Do not seat with */}
+    <div
+      style={{
+        display: 'grid',
+        gap: 8,
+        padding: 14,
+        borderRadius: 14,
+        background: '#f7f1e5',
+        border: '1px solid #e5d9c3',
+      }}
+    >
+      <strong style={{ fontSize: 13, color: '#4a3d2a' }}>Do not seat with (avoids)</strong>
+      <input
+        placeholder="Search guest name or ID to avoid…"
+        value={avoidSearch}
+        onChange={(e) => setAvoidSearch(e.target.value)}
+        style={fieldStyle}
+      />
+      {draft.avoid_guest_ids.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {draft.avoid_guest_ids.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="workspace-priority-pill"
+              onClick={() => toggleAvoidGuest(id)}
+              title="Click to remove"
+              style={{ background: '#fef3f2', color: '#b42318', border: '1px solid #fecdca' }}
+            >
+              {guestNameById.get(id) ?? id} ({id}) ×
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ maxHeight: 130, overflowY: 'auto', display: 'grid', gap: 4 }}>
+        {candidateAvoidGuests.length === 0 ? (
+          <span style={{ fontSize: 13, opacity: 0.7 }}>No other guests to pick yet.</span>
+        ) : (
+          candidateAvoidGuests.map((g) => {
+            const selected = draft.avoid_guest_ids.includes(g.guest_id)
+            return (
+              <label key={g.guest_id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={() => toggleAvoidGuest(g.guest_id)}
+                />
+                <span>{g.name} <small style={{ opacity: 0.65 }}>({g.guest_id})</small></span>
+              </label>
+            )
+          })
+        )}
+      </div>
+    </div>
+
+    <button
+      type="submit"
+      className="event-edit-button"
+      style={{ justifyContent: 'center', padding: '12px 16px', fontSize: 15, borderRadius: 12 }}
+    >
+      {editingId ? 'Save changes' : 'Add guest to list'}
+    </button>
+  </div>
+</form>
 
             <div style={{ display: 'grid', gap: 14 }}>
               <div className="workspace-feature-card" style={{ padding: 16 }}>
@@ -720,14 +902,24 @@ export function GuestManagementPage() {
                         </div>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           <select
-                            disabled={busyAction === `rsvp-${g.guest_id}`}
-                            value={g.rsvp_status}
-                            onChange={(e) => void handleRsvpChange(g.guest_id, e.target.value as GuestRecord['rsvp_status'])}
-                          >
-                            <option value="confirmed">Confirmed</option>
-                            <option value="pending">Pending</option>
-                            <option value="declined">Declined</option>
-                          </select>
+  disabled={busyAction === `rsvp-${g.guest_id}`}
+  value={g.rsvp_status}
+  onChange={(e) => void handleRsvpChange(g.guest_id, e.target.value as GuestRecord['rsvp_status'])}
+  style={{
+    padding: '6px 10px',
+    borderRadius: 999,
+    border: `1.5px solid ${RSVP_STYLES[g.rsvp_status].border}`,
+    background: RSVP_STYLES[g.rsvp_status].bg,
+    color: RSVP_STYLES[g.rsvp_status].text,
+    fontWeight: 600,
+    fontSize: 13,
+    cursor: 'pointer',
+  }}
+>
+  <option value="confirmed">● Confirmed</option>
+  <option value="pending">● Pending</option>
+  <option value="declined">● Declined</option>
+</select>
                           <button type="button" className="event-bottom-back" onClick={() => handleEdit(g)}>
                             Edit
                           </button>
