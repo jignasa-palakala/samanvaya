@@ -182,7 +182,7 @@ def _accessible_route_exists(
         return None
     blocked = bytearray(columns * rows)
     for item in objects:
-        if item.get("type") in {"entrance", "exit", "walkway"}:
+        if item.get("type") in {"entrance", "exit", "walkway", "arch"}:
             continue
         x, y, width, height = _bounds(item, venue_unit)
         clearance = accessible_width / 2
@@ -568,52 +568,177 @@ class VenueGeometryEngine:
         chair_count = effective_capacity
         pitch_x = table_width + 2 * CHAIR_ENVELOPE_METRES + accessible_width
         pitch_y = table_height + 2 * CHAIR_ENVELOPE_METRES + accessible_width
-        placed = 0
         checked = 0
+        candidate_positions = []
+        for y in _frange(margin, max(margin, height - margin - table_height), pitch_y):
+            for x in _frange(margin, max(margin, width - margin - table_width), pitch_x):
+                checked += 1
+                if checked > 50_000:
+                    break
+                candidate_positions.append((x, y))
+            if checked > 50_000:
+                break
+
+        north_south_route = entrance_location in {"North", "South"} and exit_location in {"North", "South"}
+        east_west_route = entrance_location in {"East", "West"} and exit_location in {"East", "West"}
+
+        def candidate_priority(position: tuple[float, float]) -> tuple[bool, float, float]:
+            center_x = position[0] + table_width / 2
+            center_y = position[1] + table_height / 2
+            protects_route = (
+                north_south_route
+                and abs(center_x - width / 2) <= table_width / 2 + CHAIR_ENVELOPE_METRES + accessible_width / 2
+            ) or (
+                east_west_route
+                and abs(center_y - height / 2) <= table_height / 2 + CHAIR_ENVELOPE_METRES + accessible_width / 2
+            )
+            distance = (center_x - width / 2) ** 2 + (center_y - height / 2) ** 2
+            angle = math.atan2(center_y - height / 2, center_x - width / 2)
+            return protects_route, distance, angle
+
+        candidate_positions.sort(key=candidate_priority)
+        placed = 0
         reserved = [
             _bounds(item.model_dump(mode="json"), "metres", include_chairs=False)
             for item in objects
         ]
-        for y in _frange(margin, max(margin, height - margin - table_height), pitch_y):
-            for x in _frange(margin, max(margin, width - margin - table_width), pitch_x):
-                checked += 1
-                if checked > 50_000 or placed >= required_tables:
-                    break
-                is_round = seating_style == "Round" or (
-                    seating_style == "Mixed" and placed % 2 == 0
-                )
-                current_width = round_width if is_round else rect_width
-                current_height = round_height if is_round else rect_height
-                table_type = "round_table" if is_round else "rect_table"
-                candidate = self._object(
-                    table_type,
-                    f"{'Round' if is_round else 'Rectangular'} Dining Table {placed + 1}",
-                    "Dining",
-                    x,
-                    y,
-                    current_width,
-                    current_height,
-                    capacity=effective_capacity,
-                    chair_count=chair_count,
-                    chair_arrangement="around" if is_round else "paired",
-                    label=f"T{placed + 1}",
-                )
-                candidate_bounds = _bounds(candidate.model_dump(mode="json"), "metres")
-                if any(_overlaps(candidate_bounds, zone, clearance=0.8) for zone in reserved):
-                    continue
-                objects.append(candidate)
-                reserved.append(_bounds(candidate.model_dump(mode="json"), "metres"))
-                placed += 1
-            if checked > 50_000 or placed >= required_tables:
+        route_is_open = _accessible_route_exists(
+            width,
+            height,
+            [item.model_dump(mode="json") for item in objects],
+            "metres",
+            accessible_width,
+        )
+        route_checks = 0
+        for x, y in candidate_positions:
+            if placed >= required_tables:
                 break
+            is_round = seating_style == "Round" or (
+                seating_style == "Mixed" and placed % 2 == 0
+            )
+            current_width = round_width if is_round else rect_width
+            current_height = round_height if is_round else rect_height
+            table_type = "round_table" if is_round else "rect_table"
+            candidate = self._object(
+                table_type,
+                f"{'Round' if is_round else 'Rectangular'} Dining Table {placed + 1}",
+                "Dining",
+                x,
+                y,
+                current_width,
+                current_height,
+                capacity=effective_capacity,
+                chair_count=chair_count,
+                chair_arrangement="around" if is_round else "paired",
+                label=f"T{placed + 1}",
+            )
+            candidate_bounds = _bounds(candidate.model_dump(mode="json"), "metres")
+            if any(_overlaps(candidate_bounds, zone, clearance=0.8) for zone in reserved):
+                continue
+            if route_is_open is True and route_checks < 128:
+                route_checks += 1
+                if not _accessible_route_exists(
+                    width,
+                    height,
+                    [item.model_dump(mode="json") for item in objects]
+                    + [candidate.model_dump(mode="json")],
+                    "metres",
+                    accessible_width,
+                ):
+                    continue
+            objects.append(candidate)
+            reserved.append(_bounds(candidate.model_dump(mode="json"), "metres"))
+            placed += 1
+
+        stage = objects[0]
+        stage_center_y = stage.y + stage.height / 2
+        planter_size = 0.8
+        decor_positions = [
+            (stage.x - 1.2, stage_center_y - planter_size / 2),
+            (stage.x + stage.width + 0.4, stage_center_y - planter_size / 2),
+            (margin, margin),
+            (width - margin - planter_size, margin),
+            (margin, height - margin - planter_size),
+            (width - margin - planter_size, height - margin - planter_size),
+        ]
+        for index, (x, y) in enumerate(decor_positions):
+            if x < 0 or y < 0 or x + planter_size > width or y + planter_size > height:
+                continue
+            planter = self._object(
+                "planter",
+                f"Floral Planter {index + 1}",
+                "Decor",
+                x,
+                y,
+                planter_size,
+                planter_size,
+                fill="#A7AD98",
+                accent="#64705D",
+            )
+            planter_bounds = _bounds(planter.model_dump(mode="json"), "metres")
+            if any(
+                _overlaps(
+                    planter_bounds,
+                    _bounds(item.model_dump(mode="json"), "metres"),
+                    clearance=0.2,
+                )
+                for item in objects
+            ):
+                continue
+            if route_is_open is True and not _accessible_route_exists(
+                width,
+                height,
+                [item.model_dump(mode="json") for item in objects]
+                + [planter.model_dump(mode="json")],
+                "metres",
+                accessible_width,
+            ):
+                continue
+            objects.append(planter)
+
+        arch_width, arch_height = 3.0, 1.0
+        arch_rotation = 0
+        if entrance_location == "North":
+            arch_x, arch_y = width / 2 - arch_width / 2, 1.0
+        elif entrance_location == "South":
+            arch_x, arch_y = width / 2 - arch_width / 2, height - 2.0
+        elif entrance_location == "East":
+            arch_x, arch_y = width - 2.5, height / 2 - arch_height / 2
+            arch_rotation = 90
+        else:
+            arch_x, arch_y = 1.5, height / 2 - arch_height / 2
+            arch_rotation = 90
+        arch = self._object(
+            "arch",
+            "Floral Entrance Arch",
+            "Decor",
+            arch_x,
+            arch_y,
+            arch_width,
+            arch_height,
+            fill="#F2DDE1",
+            accent="#A7AD98",
+        )
+        arch.rotation = arch_rotation
+        arch_bounds = _bounds(arch.model_dump(mode="json"), "metres")
+        if (
+            arch_bounds[0] >= 0
+            and arch_bounds[1] >= 0
+            and arch_bounds[0] + arch_bounds[2] <= width
+            and arch_bounds[1] + arch_bounds[3] <= height
+            and not any(
+                _overlaps(
+                    arch_bounds,
+                    _bounds(item.model_dump(mode="json"), "metres"),
+                    clearance=0.2,
+                )
+                for item in objects
+            )):
+            objects.append(arch)
 
         estimated_capacity = placed * effective_capacity
         feasible = placed >= required_tables and not placement_errors
         warning_details = list(placement_errors)
-        if not feasible:
-            warning_details.append(
-                f"The layout seats approximately {estimated_capacity} of {request.guest_count} guests."
-            )
         if request.table_capacity > effective_capacity:
             warning_details.append(
                 "Table capacity was limited to 12 seats so every counted seat has a corresponding chair."
@@ -633,7 +758,14 @@ class VenueGeometryEngine:
         })
         for issue in geometry["warnings"]:
             warning_details.append(issue["detail"])
-        feasible = feasible and geometry["feasible"]
+        estimated_capacity = geometry["estimated_capacity"]
+        if estimated_capacity < request.guest_count:
+            warning_details.append(
+                f"Insufficient capacity: the generated layout seats {estimated_capacity} "
+                f"of {request.guest_count} guests. Enlarge the venue, reduce the guest "
+                "count, or adjust the requested venue zones."
+            )
+        feasible = feasible and geometry["feasible"] and estimated_capacity >= request.guest_count
 
         for item in layout_objects:
             for key in ("x", "y", "width", "height"):

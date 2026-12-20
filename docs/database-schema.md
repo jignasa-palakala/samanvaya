@@ -5,11 +5,19 @@ the PostgreSQL `events` table. Runtime layout reads and writes require the same
 `DATABASE_URL` configuration as event persistence. The application creates the
 layout table idempotently; no SQLite file is deleted or modified by this change.
 
-To enable natural-language interpretation, configure `OPENAI_API_KEY` and
-optionally `OPENAI_MODEL` in the backend environment. The default model is
-`gpt-4.1-mini`. Without a key, or if the provider request fails, form selections
-are sent directly to the deterministic geometry engine and the result is
-identified as `algorithmic_fallback`. The browser never receives the key.
+Venue generation works without a paid AI API. By default, a built-in local
+interpreter extracts supported preferences (seating style, stage and door
+directions, mandap/dance-floor/buffet choices, and accessibility cues) from the
+natural-language description, then sends them to the deterministic geometry
+engine. Unsupported preferences are left unchanged from the form selections.
+The result is identified as `local+geometry`; no API key or network request is
+required.
+
+OpenAI remains optional. To use it, set `VENUE_AI_PROVIDER=openai` and configure
+`OPENAI_API_KEY` (optionally `OPENAI_MODEL`, defaulting to `gpt-4.1-mini`) in the
+backend environment. This may incur OpenAI API charges. If OpenAI is unavailable,
+the request falls back to local interpretation. The browser never receives the
+key.
 
 Before migrating an existing SQLite layout database, configure `DATABASE_URL`
 and run from `backend`:

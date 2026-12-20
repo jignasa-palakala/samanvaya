@@ -10,7 +10,12 @@ from app.routes.auth import get_current_user
 from app.routes.events import get_event_service
 from app.schemas.layouts import LayoutGenerationRequest, VenueDesignRequirements
 from app.services.layouts import LayoutGenerationService
-from app.services.venue_ai import OpenAIRequirementsProvider, VenueRequirementsInterpreter
+from app.services import venue_ai
+from app.services.venue_ai import (
+    LocalRequirementsProvider,
+    OpenAIRequirementsProvider,
+    VenueRequirementsInterpreter,
+)
 from app.services.venue_geometry import validate_layout_geometry
 
 
@@ -94,6 +99,49 @@ def test_generation_reports_real_capacity_and_feasibility():
     assert result["generation"]["estimated_capacity"] == 250
     assert result["generation"]["placed_tables"] == 25
     assert result["generation"]["method"] == "algorithmic_fallback"
+    assert any(item["category"] == "Decor" and item["type"] == "planter" for item in result["objects"])
+    assert any(item["category"] == "Decor" and item["type"] == "arch" for item in result["objects"])
+
+
+def test_generated_tables_are_distributed_around_the_room_center():
+    result = LayoutGenerationService().generate(
+        "event-1",
+        generation_request(
+            length=120,
+            width=90,
+            guest_count=250,
+            table_capacity=10,
+            dance_floor=True,
+            buffet=True,
+        ),
+    )
+    tables = [item for item in result["objects"] if item["category"] == "Dining"]
+    average_x = sum(item["x"] + item["width"] / 2 for item in tables) / len(tables)
+
+    assert len(tables) == 25
+    assert average_x == pytest.approx(60, abs=12)
+
+
+def test_generation_explains_when_requested_guest_count_does_not_fit():
+    result = LayoutGenerationService().generate(
+        "event-1",
+        generation_request(
+            length=20,
+            width=10,
+            unit="metres",
+            guest_count=203,
+            table_capacity=10,
+            dance_floor=True,
+            buffet=True,
+        ),
+    )
+
+    assert result["generation"]["feasible"] is False
+    assert result["generation"]["estimated_capacity"] < 203
+    assert any(
+        "Insufficient capacity" in warning and "203 guests" in warning
+        for warning in result["generation"]["warnings"]
+    )
 
 
 def test_mixed_seating_generates_round_and_rectangular_tables():
@@ -182,13 +230,56 @@ def test_validator_reports_blocked_entrance_to_exit_route():
     assert result["feasible"] is False
 
 
-def test_missing_provider_uses_explicit_fallback():
+def test_missing_openai_key_uses_local_interpretation(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("VENUE_AI_PROVIDER", raising=False)
     request = generation_request(instructions="Please make it elegant.")
     interpreted = VenueRequirementsInterpreter(api_key="").interpret(request)
 
-    assert interpreted.method == "algorithmic_fallback"
-    assert interpreted.provider == "none"
-    assert interpreted.warning
+    assert interpreted.method == "local+geometry"
+    assert interpreted.provider == "local"
+    assert interpreted.model is None
+    assert interpreted.values.style_summary == "Elegant"
+
+
+def test_local_interpreter_applies_supported_natural_language_preferences():
+    interpreted = LocalRequirementsProvider().interpret(generation_request(
+        instructions=(
+            "Elegant garden reception with long tables, stage at the south, "
+            "entrance on the east, no mandap, a dance floor, and a 1.5 metre accessible aisle."
+        ),
+    ))
+
+    assert interpreted.seating_style == "Long"
+    assert interpreted.stage_position == "South"
+    assert interpreted.entrance_location == "East"
+    assert interpreted.mandap is False
+    assert interpreted.dance_floor is True
+    assert interpreted.accessibility_requirements
+    assert "elegant" in interpreted.style_summary.lower()
+    assert "include dance floor" in interpreted.arrangement_notes
+
+
+def test_openai_opt_in_falls_back_to_local_interpretation(monkeypatch):
+    class FailedProvider:
+        def __init__(self, api_key, model):
+            pass
+
+        def interpret(self, request):
+            raise ValueError("provider response could not be parsed")
+
+    monkeypatch.setenv("VENUE_AI_PROVIDER", "openai")
+    monkeypatch.setattr(venue_ai, "OpenAIRequirementsProvider", FailedProvider)
+
+    result = VenueRequirementsInterpreter(
+        api_key="test-key",
+        model="test-model",
+    ).interpret(generation_request(instructions="Use long tables."))
+
+    assert result.method == "local+geometry"
+    assert result.provider == "local"
+    assert result.values.seating_style == "Long"
+    assert result.warning == "OpenAI interpretation failed; local interpretation was used instead."
 
 
 def test_provider_failure_uses_explicit_fallback():

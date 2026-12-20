@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -47,6 +48,116 @@ class OpenAIRequirementsProvider:
         return parsed
 
 
+class LocalRequirementsProvider:
+    _STYLE_CUES = (
+        "elegant",
+        "modern",
+        "traditional",
+        "rustic",
+        "romantic",
+        "garden",
+        "minimalist",
+        "luxurious",
+        "classic",
+        "bohemian",
+    )
+
+    @staticmethod
+    def _direction(text: str, subject: str) -> str | None:
+        direction = r"(North|South|East|West)"
+        patterns = (
+            rf"\b{subject}\b(?:\s+\w+){{0,4}}\s+(?:at|to|on|in|towards?)\s+(?:the\s+)?{direction}\b",
+            rf"\b{direction}\s+(?:side|end|wall)\b(?:\s+\w+){{0,3}}\s+\b{subject}\b",
+            rf"\b{direction}\s+(?:facing|faced)\s+\b{subject}\b",
+        )
+        for pattern in patterns:
+            match = re.search(pattern, text, flags=re.IGNORECASE)
+            if match:
+                return match.group(1).title()
+        return None
+
+    @staticmethod
+    def _feature(text: str, pattern: str) -> bool | None:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if not match:
+            return None
+        prefix = re.split(
+            r"[,;.!?\n]|\band\b|\bbut\b",
+            text[:match.start()],
+            flags=re.IGNORECASE,
+        )[-1]
+        if re.search(
+            r"\b(?:no|without|skip|avoid|exclude|omit|don't|do not)\b(?:\W+\w+){0,4}\W*$",
+            prefix,
+            flags=re.IGNORECASE,
+        ):
+            return False
+        return True
+
+    def interpret(self, request: LayoutGenerationRequest) -> VenueDesignRequirements:
+        text = request.instructions.strip()
+        seating_style = None
+        if re.search(r"\b(?:mixed|mix of|combination of)\b", text, re.IGNORECASE):
+            seating_style = "Mixed"
+        elif re.search(r"\b(?:long|rectangular|banquet)\s+(?:dining\s+)?tables?\b", text, re.IGNORECASE):
+            seating_style = "Long"
+        elif re.search(r"\bround\s+(?:dining\s+)?tables?\b", text, re.IGNORECASE):
+            seating_style = "Round"
+
+        style_cues = [
+            cue for cue in self._STYLE_CUES
+            if re.search(rf"\b{re.escape(cue)}\b", text, re.IGNORECASE)
+        ]
+        applied = []
+        if seating_style:
+            applied.append(f"{seating_style.lower()} seating")
+
+        stage_position = self._direction(text, r"(?:stage|platform)")
+        entrance_location = self._direction(text, r"(?:entrance|entry)")
+        exit_location = self._direction(text, r"(?:exit)")
+        for name, value in (
+            ("stage", stage_position),
+            ("entrance", entrance_location),
+            ("exit", exit_location),
+        ):
+            if value:
+                applied.append(f"{name} at {value}")
+
+        mandap = self._feature(text, r"\bmandap\b")
+        dance_floor = self._feature(text, r"\b(?:dance\s+floor|dancing)\b")
+        buffet = self._feature(text, r"\bbuffet\b")
+        for name, value in (("mandap", mandap), ("dance floor", dance_floor), ("buffet", buffet)):
+            if value is not None:
+                applied.append(f"{'include' if value else 'omit'} {name}")
+
+        accessibility = "; ".join(
+            phrase.strip(" ,")
+            for phrase in re.split(r"(?<=[.!?;])\s+|,\s*(?:and\s+)?", text)
+            if re.search(
+                r"\b(?:accessible|accessibility|wheelchair|step[- ]free|aisle)\b",
+                phrase,
+                re.IGNORECASE,
+            )
+        )[:2000]
+
+        return VenueDesignRequirements(
+            seating_style=seating_style,
+            stage_position=stage_position,
+            mandap=mandap,
+            dance_floor=dance_floor,
+            buffet=buffet,
+            entrance_location=entrance_location,
+            exit_location=exit_location,
+            accessibility_requirements=accessibility,
+            style_summary=", ".join(style_cues).capitalize()[:160],
+            arrangement_notes=(
+                f"Local interpretation applied: {', '.join(applied)}."
+                if applied
+                else "No supported preferences were detected; the form selections were kept."
+            )[:800],
+        )
+
+
 @dataclass(frozen=True)
 class InterpretedRequirements:
     values: VenueDesignRequirements
@@ -91,19 +202,26 @@ class VenueRequirementsInterpreter:
                 provider="none",
                 model=None,
             )
-        if not self.api_key and self.provider is None:
-            return InterpretedRequirements(
-                self._from_form(request),
-                method="algorithmic_fallback",
-                provider="none",
-                model=None,
-                warning="AI provider is not configured; form selections were used.",
-            )
-        provider = self.provider or OpenAIRequirementsProvider(self.api_key, self.model)
+        configured_provider = os.getenv("VENUE_AI_PROVIDER", "local").strip().lower()
+        use_openai = self.provider is None and configured_provider == "openai" and bool(self.api_key)
+        provider = self.provider or (
+            OpenAIRequirementsProvider(self.api_key, self.model)
+            if use_openai
+            else LocalRequirementsProvider()
+        )
         try:
             values = provider.interpret(request)
         except (OpenAIError, ValidationError, ValueError) as error:
             logger.warning("Venue requirement interpretation failed: %s", type(error).__name__)
+            if use_openai:
+                values = LocalRequirementsProvider().interpret(request)
+                return InterpretedRequirements(
+                    values,
+                    method="local+geometry",
+                    provider="local",
+                    model=None,
+                    warning="OpenAI interpretation failed; local interpretation was used instead.",
+                )
             return InterpretedRequirements(
                 self._from_form(request),
                 method="algorithmic_fallback",
@@ -113,7 +231,7 @@ class VenueRequirementsInterpreter:
             )
         return InterpretedRequirements(
             values,
-            method="llm+geometry",
-            provider="openai",
-            model=self.model,
+            method="llm+geometry" if use_openai or self.provider is not None else "local+geometry",
+            provider="openai" if use_openai or self.provider is not None else "local",
+            model=self.model if use_openai else None,
         )

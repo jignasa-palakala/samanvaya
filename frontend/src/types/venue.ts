@@ -58,7 +58,7 @@ export interface GeneratedVenueObject extends Omit<VenueObject, 'category' | 'ch
 }
 
 export interface LayoutGenerationSummary {
-  method: 'llm+geometry' | 'algorithmic_fallback'
+  method: 'local+geometry' | 'llm+geometry' | 'algorithmic_fallback'
   guest_count: number
   required_tables: number
   placed_tables: number
@@ -76,7 +76,7 @@ export interface GeneratedVenueLayout {
   generation: LayoutGenerationSummary
   metadata: VenueLayout['metadata'] & {
     generator: 'deterministic-geometry'
-    aiProvider: 'openai' | 'none'
+    aiProvider: 'local' | 'openai' | 'none'
     aiModel: string | null
     canonicalUnit: 'metres'
     coordinateSpace: 'venue-units'

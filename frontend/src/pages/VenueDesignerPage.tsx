@@ -23,6 +23,7 @@ export function VenueDesignerPage() {
   const { eventId } = useParams<{ eventId: string }>()
   const navigate = useNavigate()
   const canvasRef = useRef<FloorPlanCanvasHandle>(null)
+  const canvasScrollRef = useRef<HTMLDivElement>(null)
   const dragItemRef = useRef<FurnitureDefinition | null>(null)
   const [event, setEvent] = useState<WeddingEvent | null>(null)
   const [objects, setObjects] = useState<VenueObject[]>([])
@@ -116,6 +117,20 @@ export function VenueDesignerPage() {
 
   const [venueWidth, venueHeight] = venuePixels(setup.length, setup.width, setup.unit)
   const selected = objects.find((item) => item.id === selectedId) ?? null
+
+  const fitCanvasToView = useCallback(() => {
+    const viewport = canvasScrollRef.current
+    if (!viewport || venueWidth <= 0 || venueHeight <= 0) return
+    const availableWidth = Math.max(1, viewport.clientWidth - 80)
+    const availableHeight = Math.max(1, viewport.clientHeight - 130)
+    const fittedZoom = Math.min(1.25, availableWidth / venueWidth, availableHeight / venueHeight)
+    setZoom(Math.max(0.4, Math.min(2, fittedZoom)))
+    canvasRef.current?.fit()
+  }, [venueHeight, venueWidth])
+
+  useEffect(() => {
+    fitCanvasToView()
+  }, [fitCanvasToView])
 
   const commit = useCallback((next: VenueObject[]) => {
     setHistory((previous) => [...previous.slice(-49), objects])
@@ -397,12 +412,13 @@ export function VenueDesignerPage() {
             <button type="button" onClick={() => setSetupOpen(true)}><Grid3X3 size={15} /> {setup.length} × {setup.width} {setup.unit}</button>
             <button type="button" className={snap ? 'is-active' : ''} onClick={() => { setSnap((value) => !value); setSaveStatus('unsaved') }}>Snap to grid</button>
             <button type="button" className={panMode ? 'is-active' : ''} onClick={() => setPanMode((value) => !value)}><Hand size={14} /> Pan</button>
-            <button type="button" onClick={() => { setZoom(0.9); setSaveStatus('unsaved'); canvasRef.current?.fit() }}><Maximize2 size={14} /> Fit</button>
+            <button type="button" onClick={() => { fitCanvasToView(); setSaveStatus('unsaved') }}><Maximize2 size={14} /> Fit</button>
             <button type="button" onClick={() => setTemplateOpen(true)}>Templates</button>
             <button type="button" onClick={runValidation}>Validation</button>
           </div>
           <div
             className="venue-canvas-scroll"
+            ref={canvasScrollRef}
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {
               event.preventDefault()
@@ -446,9 +462,9 @@ export function VenueDesignerPage() {
         <div className="venue-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setAiOpen(false)}>
           <section className="venue-modal venue-ai-modal" role="dialog" aria-modal="true">
             <button type="button" className="venue-modal-close" onClick={() => setAiOpen(false)}><X size={18} /></button>
-            <span className="venue-panel-kicker">Hybrid AI + geometry</span>
-            <h2>Design with AI</h2>
-            <p className="venue-ai-note">When configured, AI interprets your requirements and the geometry engine creates the editable 2D plan. If AI is unavailable, the form selections are used and the result is labeled as an algorithmic fallback.</p>
+            <span className="venue-panel-kicker">Smart design + geometry</span>
+            <h2>Generate a venue plan</h2>
+            <p className="venue-ai-note">No paid API or key is needed. Local interpretation reads supported preferences from your description, then creates an editable plan and checks the geometry. You can also set up OpenAI separately if you want to.</p>
             <label className="venue-ai-text">Natural-language requirements<textarea value={aiText} onChange={(event) => setAiText(event.target.value)} placeholder="Elegant Indian wedding reception for 300 guests, stage at the north, dance floor in the centre…" /></label>
             <div className="venue-modal-grid">
               <label>Expected guests<input type="number" min={1} value={aiGuests} onChange={(event) => setAiGuests(Number(event.target.value))} /></label>
@@ -482,9 +498,22 @@ export function VenueDesignerPage() {
               setPendingAccessibilityRequirements('')
             }}><X size={18} /></button>
             <span className="venue-panel-kicker">
-              {pendingGeneration.method === 'llm+geometry' ? 'AI requirements + geometry' : 'Algorithmic fallback'}
+              {pendingGeneration.method === 'llm+geometry'
+                ? 'OpenAI interpretation + geometry'
+                : pendingGeneration.method === 'local+geometry'
+                  ? 'Local interpretation + geometry'
+                  : 'Form selections + geometry'}
             </span>
             <h2>Apply this layout?</h2>
+            {pendingGeneration.estimated_capacity < pendingGeneration.guest_count && (
+              <div className="venue-warning error" role="alert">
+                <strong>Not enough seating</strong>
+                <p>
+                  This layout seats {pendingGeneration.estimated_capacity} of {pendingGeneration.guest_count} guests.
+                  Increase the venue size, reduce the guest count, or adjust the venue zones before applying.
+                </p>
+              </div>
+            )}
             <p className="venue-ai-note">
               {pendingGeneration.feasible ? 'Geometry checks found a feasible layout.' : 'Geometry checks found issues; review the warnings before applying.'}
               {' '}Estimated capacity: {pendingGeneration.estimated_capacity} of {pendingGeneration.guest_count} guests.
@@ -493,9 +522,9 @@ export function VenueDesignerPage() {
             </p>
             {pendingGeneration.style_summary && <p>{pendingGeneration.style_summary}</p>}
             {pendingGeneration.arrangement_notes && <p>{pendingGeneration.arrangement_notes}</p>}
-            {pendingGeneration.warnings.length > 0 && (
+            {pendingGeneration.warnings.filter((warning) => !warning.startsWith('Insufficient capacity:')).length > 0 && (
               <div className="venue-warning-list">
-                {pendingGeneration.warnings.map((warning, index) => (
+                {pendingGeneration.warnings.filter((warning) => !warning.startsWith('Insufficient capacity:')).map((warning, index) => (
                   <div className="venue-warning warning" key={`${index}-${warning}`}><p>{warning}</p></div>
                 ))}
               </div>
